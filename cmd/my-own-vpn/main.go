@@ -134,10 +134,10 @@ func onSettingsSaved(settingsConfig ui.SettingsConfig) {
 	providerType := strings.ToLower(settingsConfig.Provider)
 	switch providerType {
 	case "aws":
-		if settingsConfig.AWSAccessKeyID != "" || settingsConfig.AWSSecretAccessKey != "" {
+		if settingsConfig.AWSAccessKey != "" || settingsConfig.AWSSecretKey != "" {
 			err := credsMgr.SaveAWS(ctx, credentials.AWSCredentials{
-				AccessKeyID:     settingsConfig.AWSAccessKeyID,
-				SecretAccessKey: settingsConfig.AWSSecretAccessKey,
+				AccessKeyID:     settingsConfig.AWSAccessKey,
+				SecretAccessKey: settingsConfig.AWSSecretKey,
 			})
 			if err != nil {
 				fmt.Printf("Failed to save AWS credentials: %v\n", err)
@@ -146,9 +146,9 @@ func onSettingsSaved(settingsConfig ui.SettingsConfig) {
 			}
 		}
 	case "hetzner":
-		if settingsConfig.HetznerAPIToken != "" {
+		if settingsConfig.HetznerToken != "" {
 			err := credsMgr.SaveHetzner(ctx, credentials.HetznerCredentials{
-				APIToken: settingsConfig.HetznerAPIToken,
+				APIToken: settingsConfig.HetznerToken,
 			})
 			if err != nil {
 				fmt.Printf("Failed to save Hetzner credentials: %v\n", err)
@@ -184,7 +184,7 @@ func createProvider(ctx context.Context, providerType, region string) (provider.
 			return nil, fmt.Errorf("failed to load Hetzner credentials: %w", err)
 		}
 		if creds == nil || creds.IsEmpty() {
-			return nil, fmt.Errorf("Hetzner credentials not configured")
+			return nil, fmt.Errorf("hetzner credentials not configured")
 		}
 		return hetzner.New(creds.APIToken)
 	default:

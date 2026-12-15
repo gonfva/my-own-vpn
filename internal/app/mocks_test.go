@@ -256,3 +256,17 @@ func (m *MockWireGuardClient) SetConnected(connected bool) {
 
 // Ensure MockWireGuardClient implements wireguard.Client
 var _ wireguard.Client = (*MockWireGuardClient)(nil)
+
+// WasProvisionCalled reports whether Provision was called (safe for concurrent use).
+func (m *MockProvider) WasProvisionCalled() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ProvisionCalled
+}
+
+// WasDeprovisionCalled reports whether Deprovision was called (safe for concurrent use).
+func (m *MockProvider) WasDeprovisionCalled() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.DeprovisionCalled
+}
