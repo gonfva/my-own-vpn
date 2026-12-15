@@ -289,3 +289,20 @@ func TestDefaultSettingsConfig(t *testing.T) {
 		t.Errorf("expected default idle timeout to be 30, got %d", config.IdleTimeoutMinutes)
 	}
 }
+
+func TestNormalizeProvider(t *testing.T) {
+	tests := map[string]string{
+		"aws":       ProviderAWS,
+		"AWS":       ProviderAWS,
+		"hetzner":   ProviderHetzner,
+		"Hetzner":   ProviderHetzner,
+		" HETZNER ": ProviderHetzner,
+		"":          ProviderAWS,
+		"unknown":   ProviderAWS,
+	}
+	for in, want := range tests {
+		if got := NormalizeProvider(in); got != want {
+			t.Errorf("NormalizeProvider(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -1,10 +1,24 @@
 package ui
 
+import "strings"
+
 // Provider constants
 const (
 	ProviderAWS     = "AWS"
 	ProviderHetzner = "Hetzner"
 )
+
+// NormalizeProvider maps a provider name in any case (the config file stores
+// "aws"/"hetzner") to the display value used by the settings form. Unknown or
+// empty values fall back to ProviderAWS, the default provider.
+func NormalizeProvider(provider string) string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "hetzner":
+		return ProviderHetzner
+	default:
+		return ProviderAWS
+	}
+}
 
 // AWSRegions contains available AWS regions for VPN deployment
 var AWSRegions = []string{

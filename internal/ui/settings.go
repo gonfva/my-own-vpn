@@ -89,45 +89,66 @@ func (s *SettingsWindow) SetOnStarted(callback func(fyne.App)) {
 	s.onStarted = callback
 }
 
+// Locking rules: s.mu guards the plain fields (fyneApp, window, visible,
+// onSave, onStarted, currentConfig). Widgets are only touched on the Fyne
+// main thread, and never while s.mu is held: widget setters such as
+// Select.SetSelected and Check.SetChecked call their OnChanged callbacks
+// synchronously, so holding s.mu there would deadlock the Fyne event loop
+// (and with it the system tray menu) as soon as a callback takes the lock.
+
 // Show displays the settings window.
 // This method is safe to call from any goroutine - it schedules UI operations
 // on the main Fyne thread to avoid thread safety issues.
 func (s *SettingsWindow) Show() {
-	// Schedule all UI operations on the main Fyne thread using non-blocking Do
-	// to avoid potential deadlocks with system tray menu callbacks on Windows
-	fyne.Do(func() {
+	fyne.Do(s.showOnMain)
+}
+
+// showOnMain creates (if needed), populates and shows the window.
+// It must run on the Fyne main thread.
+func (s *SettingsWindow) showOnMain() {
+	s.mu.Lock()
+	fyneApp := s.fyneApp
+	cfg := s.currentConfig
+	w := s.window
+	s.mu.Unlock()
+
+	if fyneApp == nil {
+		// This shouldn't happen if RunFyneLoop was called, but handle it gracefully
+		return
+	}
+
+	if w == nil {
+		w = s.createWindow(fyneApp)
 		s.mu.Lock()
-		defer s.mu.Unlock()
+		s.window = w
+		s.mu.Unlock()
+	}
 
-		// Ensure we have a Fyne app
-		if s.fyneApp == nil {
-			// This shouldn't happen if RunFyneLoop was called, but handle it gracefully
-			return
-		}
+	s.loadConfigToForm(cfg)
+	w.Show()
+	w.RequestFocus()
 
-		// Create window if needed
-		if s.window == nil {
-			s.createWindow()
-		}
-
-		s.loadConfigToForm()
-		s.window.Show()
-		s.window.RequestFocus()
-		s.visible = true
-	})
+	s.mu.Lock()
+	s.visible = true
+	s.mu.Unlock()
 }
 
 // Hide hides the settings window.
 // This method is safe to call from any goroutine.
 func (s *SettingsWindow) Hide() {
-	fyne.Do(func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.window != nil {
-			s.window.Hide()
-			s.visible = false
-		}
-	})
+	fyne.Do(s.hideOnMain)
+}
+
+// hideOnMain hides the window. It must run on the Fyne main thread.
+func (s *SettingsWindow) hideOnMain() {
+	s.mu.Lock()
+	w := s.window
+	s.visible = false
+	s.mu.Unlock()
+
+	if w != nil {
+		w.Hide()
+	}
 }
 
 // SetOnSave sets the callback function called when settings are saved
@@ -140,10 +161,12 @@ func (s *SettingsWindow) SetOnSave(callback func(config SettingsConfig)) {
 // LoadConfig loads configuration into the settings window
 func (s *SettingsWindow) LoadConfig(config SettingsConfig) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.currentConfig = config
-	if s.window != nil {
-		s.loadConfigToForm()
+	w := s.window
+	s.mu.Unlock()
+
+	if w != nil {
+		fyne.Do(func() { s.loadConfigToForm(config) })
 	}
 }
 
@@ -161,20 +184,16 @@ func (s *SettingsWindow) IsVisible() bool {
 	return s.visible
 }
 
-// createWindow creates the settings window and all its widgets
-func (s *SettingsWindow) createWindow() {
-	s.window = s.fyneApp.NewWindow("My Own VPN - Settings")
-	s.window.Resize(fyne.NewSize(500, 450))
-	s.window.SetFixedSize(true)
-	s.window.CenterOnScreen()
+// createWindow creates the settings window and all its widgets.
+// It must run on the Fyne main thread without s.mu held.
+func (s *SettingsWindow) createWindow(fyneApp fyne.App) fyne.Window {
+	w := fyneApp.NewWindow("My Own VPN - Settings")
+	w.Resize(fyne.NewSize(500, 450))
+	w.SetFixedSize(true)
+	w.CenterOnScreen()
 
 	// Set close handler to hide instead of destroying
-	s.window.SetCloseIntercept(func() {
-		s.mu.Lock()
-		s.visible = false
-		s.mu.Unlock()
-		s.window.Hide()
-	})
+	w.SetCloseIntercept(s.hideOnMain)
 
 	// Create all sections
 	providerSection := s.createProviderSection()
@@ -197,27 +216,25 @@ func (s *SettingsWindow) createWindow() {
 
 	// Wrap in padding
 	paddedContent := container.NewPadded(content)
-	s.window.SetContent(paddedContent)
+	w.SetContent(paddedContent)
 
-	// Set initial provider visibility
-	s.updateProviderVisibility()
+	// Wire the provider callback only now that every widget it touches exists.
+	s.providerSelect.OnChanged = s.onProviderChanged
+
+	return w
 }
 
 // createProviderSection creates the provider selection section
 func (s *SettingsWindow) createProviderSection() *fyne.Container {
 	providerLabel := widget.NewLabel("Cloud Provider")
-	s.providerSelect = widget.NewSelect([]string{ProviderAWS, ProviderHetzner}, func(selected string) {
-		s.onProviderChanged(selected)
-	})
-	s.providerSelect.SetSelected(ProviderAWS)
+	// OnChanged is wired in createWindow; values are set by loadConfigToForm.
+	s.providerSelect = widget.NewSelect([]string{ProviderAWS, ProviderHetzner}, nil)
 
 	regionLabel := widget.NewLabel("Region")
 	s.regionSelect = widget.NewSelect(AWSRegions, nil)
-	s.regionSelect.SetSelected("us-east-1")
 
 	instanceLabel := widget.NewLabel("Instance Type")
 	s.instanceTypeSelect = widget.NewSelect(AWSInstanceTypes, nil)
-	s.instanceTypeSelect.SetSelected("t3.micro")
 
 	return container.NewVBox(
 		widget.NewLabelWithStyle("Provider Configuration", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
@@ -315,12 +332,10 @@ func (s *SettingsWindow) createButtons() *fyne.Container {
 	)
 }
 
-// onProviderChanged handles provider selection changes
+// onProviderChanged handles provider selection changes. It runs on the Fyne
+// main thread from inside Select.SetSelected, so it must not take s.mu. The
+// saved config is only updated on Save, from the form contents.
 func (s *SettingsWindow) onProviderChanged(provider string) {
-	s.mu.Lock()
-	s.currentConfig.Provider = provider
-	s.mu.Unlock()
-
 	s.updateProviderVisibility()
 	s.updateRegionsForProvider(provider)
 	s.updateInstanceTypesForProvider(provider)
@@ -375,36 +390,38 @@ func (s *SettingsWindow) updateInstanceTypesForProvider(provider string) {
 	s.instanceTypeSelect.Refresh()
 }
 
-// loadConfigToForm populates form fields from current config
-func (s *SettingsWindow) loadConfigToForm() {
+// loadConfigToForm populates form fields from cfg.
+// It must run on the Fyne main thread without s.mu held.
+func (s *SettingsWindow) loadConfigToForm(cfg SettingsConfig) {
+	provider := NormalizeProvider(cfg.Provider)
 	if s.providerSelect != nil {
-		s.providerSelect.SetSelected(s.currentConfig.Provider)
+		s.providerSelect.SetSelected(provider)
 	}
 	if s.regionSelect != nil {
-		s.updateRegionsForProvider(s.currentConfig.Provider)
-		s.regionSelect.SetSelected(s.currentConfig.Region)
+		s.updateRegionsForProvider(provider)
+		s.regionSelect.SetSelected(cfg.Region)
 	}
 	if s.instanceTypeSelect != nil {
-		s.updateInstanceTypesForProvider(s.currentConfig.Provider)
-		s.instanceTypeSelect.SetSelected(s.currentConfig.InstanceType)
+		s.updateInstanceTypesForProvider(provider)
+		s.instanceTypeSelect.SetSelected(cfg.InstanceType)
 	}
 	if s.awsAccessKeyEntry != nil {
-		s.awsAccessKeyEntry.SetText(s.currentConfig.AWSAccessKey)
+		s.awsAccessKeyEntry.SetText(cfg.AWSAccessKey)
 	}
 	if s.awsSecretKeyEntry != nil {
-		s.awsSecretKeyEntry.SetText(s.currentConfig.AWSSecretKey)
+		s.awsSecretKeyEntry.SetText(cfg.AWSSecretKey)
 	}
 	if s.hetznerTokenEntry != nil {
-		s.hetznerTokenEntry.SetText(s.currentConfig.HetznerToken)
+		s.hetznerTokenEntry.SetText(cfg.HetznerToken)
 	}
 	if s.idleTimeoutCheck != nil {
-		s.idleTimeoutCheck.SetChecked(s.currentConfig.IdleTimeoutEnabled)
+		s.idleTimeoutCheck.SetChecked(cfg.IdleTimeoutEnabled)
 	}
 	if s.idleTimeoutEntry != nil {
-		if s.currentConfig.IdleTimeoutMinutes > 0 {
-			s.idleTimeoutEntry.SetText(strconv.Itoa(s.currentConfig.IdleTimeoutMinutes))
+		if cfg.IdleTimeoutMinutes > 0 {
+			s.idleTimeoutEntry.SetText(strconv.Itoa(cfg.IdleTimeoutMinutes))
 		}
-		if s.currentConfig.IdleTimeoutEnabled {
+		if cfg.IdleTimeoutEnabled {
 			s.idleTimeoutEntry.Show()
 		} else {
 			s.idleTimeoutEntry.Hide()
@@ -443,7 +460,10 @@ func (s *SettingsWindow) onSaveClicked() {
 	if len(errors) > 0 {
 		// Show validation error dialog
 		errDialog := widget.NewLabel("Please fix the following errors:\n\n" + joinErrors(errors))
-		dialog := s.fyneApp.NewWindow("Validation Error")
+		s.mu.Lock()
+		fyneApp := s.fyneApp
+		s.mu.Unlock()
+		dialog := fyneApp.NewWindow("Validation Error")
 		dialog.SetContent(container.NewPadded(container.NewVBox(
 			errDialog,
 			widget.NewButton("OK", func() {
@@ -465,12 +485,12 @@ func (s *SettingsWindow) onSaveClicked() {
 		callback(config)
 	}
 
-	s.Hide()
+	s.hideOnMain()
 }
 
 // onCancelClicked handles the Cancel button click
 func (s *SettingsWindow) onCancelClicked() {
-	s.Hide()
+	s.hideOnMain()
 }
 
 // joinErrors joins error strings with newlines
