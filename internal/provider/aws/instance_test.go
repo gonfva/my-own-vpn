@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/gonfva/my-own-vpn/internal/provider"
 )
 
@@ -383,5 +384,18 @@ func TestGenerateUserDataMarkersReachConsole(t *testing.T) {
 		if !found {
 			t.Errorf("no echo line prints marker %q", marker)
 		}
+	}
+}
+
+func TestInstanceMetadataOptionsRequireIMDSv2(t *testing.T) {
+	opts := instanceMetadataOptions()
+	if opts.HttpTokens != types.HttpTokensStateRequired {
+		t.Errorf("HttpTokens = %q, want %q", opts.HttpTokens, types.HttpTokensStateRequired)
+	}
+	if opts.HttpEndpoint != types.InstanceMetadataEndpointStateEnabled {
+		t.Errorf("HttpEndpoint = %q, want %q", opts.HttpEndpoint, types.InstanceMetadataEndpointStateEnabled)
+	}
+	if opts.HttpPutResponseHopLimit == nil || *opts.HttpPutResponseHopLimit != 1 {
+		t.Errorf("HttpPutResponseHopLimit = %v, want 1", opts.HttpPutResponseHopLimit)
 	}
 }

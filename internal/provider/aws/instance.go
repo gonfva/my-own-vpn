@@ -211,6 +211,7 @@ func (p *Provider) launchInstance(ctx context.Context, instanceType string) erro
 			},
 		},
 		UserData:          aws.String(userData),
+		MetadataOptions:   instanceMetadataOptions(),
 		TagSpecifications: p.getTagSpecifications(types.ResourceTypeInstance),
 	})
 	if err != nil {
@@ -224,6 +225,18 @@ func (p *Provider) launchInstance(ctx context.Context, instanceType string) erro
 	p.instanceID = *result.Instances[0].InstanceId
 
 	return nil
+}
+
+// instanceMetadataOptions requires IMDSv2 (session tokens) for the instance
+// metadata service, which protects against SSRF-style credential theft. A hop
+// limit of 1 keeps the token from being obtainable from anything forwarded
+// through the instance, such as VPN client traffic.
+func instanceMetadataOptions() *types.InstanceMetadataOptionsRequest {
+	return &types.InstanceMetadataOptionsRequest{
+		HttpEndpoint:            types.InstanceMetadataEndpointStateEnabled,
+		HttpTokens:              types.HttpTokensStateRequired,
+		HttpPutResponseHopLimit: aws.Int32(1),
+	}
 }
 
 // waitForInstanceRunning waits for the instance to reach the running state.
