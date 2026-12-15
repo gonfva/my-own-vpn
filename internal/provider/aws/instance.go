@@ -70,10 +70,12 @@ sysctl -p
 systemctl enable wg-quick@wg0
 systemctl start wg-quick@wg0
 
-# Output public key to a file and as an instance tag
+# Print the public key and readiness marker to stdout. The exec/tee above
+# sends stdout to both the log file and the instance console, which the
+# client polls via GetConsoleOutput. Do not redirect these to a file only.
 SERVER_PUBKEY=$(cat /etc/wireguard/server_public.key)
-echo "WIREGUARD_PUBKEY=$SERVER_PUBKEY" >> /var/log/wireguard-setup.log
-echo "WIREGUARD_READY=true" >> /var/log/wireguard-setup.log
+echo "WIREGUARD_PUBKEY=$SERVER_PUBKEY"
+echo "WIREGUARD_READY=true"
 echo "WireGuard setup complete!"
 `
 	return script
@@ -283,10 +285,7 @@ func (p *Provider) waitForWireGuardReady(ctx context.Context) (string, error) {
 		default:
 		}
 
-		// Get console output
-		output, err := p.ec2Client.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{
-			InstanceId: aws.String(p.instanceID),
-		})
+		output, err := p.getConsoleOutput(ctx)
 		if err != nil {
 			// Console output may not be available immediately
 			time.Sleep(wireGuardPollInterval)
@@ -320,6 +319,23 @@ func (p *Provider) waitForWireGuardReady(ctx context.Context) (string, error) {
 	}
 
 	return "", fmt.Errorf("timeout waiting for WireGuard to be ready")
+}
+
+// getConsoleOutput fetches the instance console output. It first asks for the
+// latest output (only supported on Nitro instances), because the default
+// buffered output can lag by several minutes; it falls back to the buffered
+// output if that request is rejected.
+func (p *Provider) getConsoleOutput(ctx context.Context) (*ec2.GetConsoleOutputOutput, error) {
+	output, err := p.ec2Client.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{
+		InstanceId: aws.String(p.instanceID),
+		Latest:     aws.Bool(true),
+	})
+	if err == nil {
+		return output, nil
+	}
+	return p.ec2Client.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{
+		InstanceId: aws.String(p.instanceID),
+	})
 }
 
 // extractWireGuardPubKey extracts the WireGuard public key from console output.

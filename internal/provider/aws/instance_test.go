@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/gonfva/my-own-vpn/internal/provider"
@@ -360,4 +361,27 @@ func TestGetLatestUbuntuAMI(t *testing.T) {
 	}
 
 	t.Logf("Found Ubuntu AMI: %s", amiID)
+}
+
+// The client detects readiness by polling the instance console output, so the
+// marker lines must go to stdout (which is tee'd to the console), not be
+// redirected only to a file.
+func TestGenerateUserDataMarkersReachConsole(t *testing.T) {
+	userData := generateUserData()
+
+	for _, marker := range []string{"WIREGUARD_PUBKEY=", "WIREGUARD_READY=true"} {
+		found := false
+		for _, line := range strings.Split(userData, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "echo") || !strings.Contains(line, marker) {
+				continue
+			}
+			found = true
+			if strings.Contains(line, ">") {
+				t.Errorf("marker %q is redirected away from stdout: %q", marker, line)
+			}
+		}
+		if !found {
+			t.Errorf("no echo line prints marker %q", marker)
+		}
+	}
 }
