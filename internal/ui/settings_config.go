@@ -70,6 +70,28 @@ type SettingsConfig struct {
 	HetznerToken       string
 	IdleTimeoutEnabled bool
 	IdleTimeoutMinutes int
+
+	// StoredAWSAccessKey is the Access Key ID of the AWS credentials already
+	// in the credential store, or "" if none are stored. Secrets are never
+	// loaded into the form: a blank secret field means "keep the stored one".
+	StoredAWSAccessKey string
+	// HetznerTokenStored reports whether a Hetzner token is already stored.
+	HetznerTokenStored bool
+}
+
+// KeepsStoredAWSSecret reports whether saving this config should keep the
+// stored AWS secret: the secret field was left blank and the Access Key ID
+// still matches the stored one, so the pair stays consistent.
+func (c SettingsConfig) KeepsStoredAWSSecret() bool {
+	return c.AWSSecretKey == "" &&
+		c.StoredAWSAccessKey != "" &&
+		c.AWSAccessKey == c.StoredAWSAccessKey
+}
+
+// KeepsStoredHetznerToken reports whether saving this config should keep the
+// stored Hetzner token because the token field was left blank.
+func (c SettingsConfig) KeepsStoredHetznerToken() bool {
+	return c.HetznerToken == "" && c.HetznerTokenStored
 }
 
 // ValidateConfig validates the settings configuration
@@ -89,11 +111,15 @@ func ValidateConfig(config SettingsConfig) []string {
 		if config.AWSAccessKey == "" {
 			errors = append(errors, "AWS Access Key ID is required")
 		}
-		if config.AWSSecretKey == "" {
-			errors = append(errors, "AWS Secret Access Key is required")
+		if config.AWSSecretKey == "" && !config.KeepsStoredAWSSecret() {
+			if config.StoredAWSAccessKey != "" && config.AWSAccessKey != "" {
+				errors = append(errors, "AWS Secret Access Key is required when changing the Access Key ID")
+			} else {
+				errors = append(errors, "AWS Secret Access Key is required")
+			}
 		}
 	case ProviderHetzner:
-		if config.HetznerToken == "" {
+		if config.HetznerToken == "" && !config.KeepsStoredHetznerToken() {
 			errors = append(errors, "Hetzner API Token is required")
 		}
 	}

@@ -13,6 +13,17 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
+// Placeholders for the secret fields. Stored secrets are never put back into
+// the form (a password entry can be revealed); the placeholder says one is
+// stored, and a blank field on Save keeps it.
+//
+//nolint:gosec // G101: UI placeholder text (AWS's documented example key), not credentials
+const (
+	awsSecretPlaceholder    = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+	hetznerTokenPlaceholder = "Enter your Hetzner API token"
+	storedSecretPlaceholder = "Stored. Leave blank to keep it"
+)
+
 // SettingsWindow manages the settings window UI
 type SettingsWindow struct {
 	mu sync.Mutex
@@ -252,7 +263,7 @@ func (s *SettingsWindow) createAWSCredentialsSection() *fyne.Container {
 	s.awsAccessKeyEntry.SetPlaceHolder("AKIAIOSFODNN7EXAMPLE")
 
 	s.awsSecretKeyEntry = widget.NewPasswordEntry()
-	s.awsSecretKeyEntry.SetPlaceHolder("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
+	s.awsSecretKeyEntry.SetPlaceHolder(awsSecretPlaceholder)
 
 	accessKeyLabel := widget.NewLabel("Access Key ID")
 	secretKeyLabel := widget.NewLabel("Secret Access Key")
@@ -271,7 +282,7 @@ func (s *SettingsWindow) createAWSCredentialsSection() *fyne.Container {
 // createHetznerCredentialsSection creates the Hetzner credentials section
 func (s *SettingsWindow) createHetznerCredentialsSection() *fyne.Container {
 	s.hetznerTokenEntry = widget.NewPasswordEntry()
-	s.hetznerTokenEntry.SetPlaceHolder("Enter your Hetzner API token")
+	s.hetznerTokenEntry.SetPlaceHolder(hetznerTokenPlaceholder)
 
 	tokenLabel := widget.NewLabel("API Token")
 
@@ -410,9 +421,11 @@ func (s *SettingsWindow) loadConfigToForm(cfg SettingsConfig) {
 	}
 	if s.awsSecretKeyEntry != nil {
 		s.awsSecretKeyEntry.SetText(cfg.AWSSecretKey)
+		s.awsSecretKeyEntry.SetPlaceHolder(placeholderFor(cfg.StoredAWSAccessKey != "", awsSecretPlaceholder))
 	}
 	if s.hetznerTokenEntry != nil {
 		s.hetznerTokenEntry.SetText(cfg.HetznerToken)
+		s.hetznerTokenEntry.SetPlaceHolder(placeholderFor(cfg.HetznerTokenStored, hetznerTokenPlaceholder))
 	}
 	if s.idleTimeoutCheck != nil {
 		s.idleTimeoutCheck.SetChecked(cfg.IdleTimeoutEnabled)
@@ -431,9 +444,25 @@ func (s *SettingsWindow) loadConfigToForm(cfg SettingsConfig) {
 	s.updateProviderVisibility()
 }
 
-// collectConfigFromForm collects form data into a SettingsConfig
+// placeholderFor returns the placeholder for a secret field.
+func placeholderFor(stored bool, emptyPlaceholder string) string {
+	if stored {
+		return storedSecretPlaceholder
+	}
+	return emptyPlaceholder
+}
+
+// collectConfigFromForm collects form data into a SettingsConfig.
+// It must run on the Fyne main thread without s.mu held.
 func (s *SettingsWindow) collectConfigFromForm() SettingsConfig {
+	s.mu.Lock()
+	storedAWSAccessKey := s.currentConfig.StoredAWSAccessKey
+	hetznerTokenStored := s.currentConfig.HetznerTokenStored
+	s.mu.Unlock()
+
 	config := SettingsConfig{
+		StoredAWSAccessKey: storedAWSAccessKey,
+		HetznerTokenStored: hetznerTokenStored,
 		Provider:           s.providerSelect.Selected,
 		Region:             s.regionSelect.Selected,
 		InstanceType:       s.instanceTypeSelect.Selected,
@@ -477,7 +506,7 @@ func (s *SettingsWindow) onSaveClicked() {
 	}
 
 	s.mu.Lock()
-	s.currentConfig = config
+	s.currentConfig = withoutSecrets(config)
 	callback := s.onSave
 	s.mu.Unlock()
 
@@ -486,6 +515,21 @@ func (s *SettingsWindow) onSaveClicked() {
 	}
 
 	s.hideOnMain()
+}
+
+// withoutSecrets returns the config to keep in the window after a save: the
+// secrets are dropped (they now live only in the credential store) and the
+// stored-credential markers reflect what was just saved.
+func withoutSecrets(config SettingsConfig) SettingsConfig {
+	if config.AWSSecretKey != "" {
+		config.StoredAWSAccessKey = config.AWSAccessKey
+	}
+	if config.HetznerToken != "" {
+		config.HetznerTokenStored = true
+	}
+	config.AWSSecretKey = ""
+	config.HetznerToken = ""
+	return config
 }
 
 // onCancelClicked handles the Cancel button click

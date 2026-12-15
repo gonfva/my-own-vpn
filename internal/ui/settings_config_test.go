@@ -306,3 +306,107 @@ func TestNormalizeProvider(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateConfig_StoredCredentials(t *testing.T) {
+	base := SettingsConfig{Region: "us-east-1"}
+
+	tests := []struct {
+		name    string
+		mutate  func(c *SettingsConfig)
+		wantErr string // "" means valid
+	}{
+		{
+			name: "aws blank secret keeps stored secret for same key id",
+			mutate: func(c *SettingsConfig) {
+				c.Provider = ProviderAWS
+				c.AWSAccessKey = "AKIASTORED"
+				c.StoredAWSAccessKey = "AKIASTORED"
+			},
+		},
+		{
+			name: "aws blank secret with changed key id is rejected",
+			mutate: func(c *SettingsConfig) {
+				c.Provider = ProviderAWS
+				c.AWSAccessKey = "AKIANEW"
+				c.StoredAWSAccessKey = "AKIASTORED"
+			},
+			wantErr: "AWS Secret Access Key is required when changing the Access Key ID",
+		},
+		{
+			name: "aws blank secret with nothing stored is rejected",
+			mutate: func(c *SettingsConfig) {
+				c.Provider = ProviderAWS
+				c.AWSAccessKey = "AKIANEW"
+			},
+			wantErr: "AWS Secret Access Key is required",
+		},
+		{
+			name: "aws new secret replaces stored one",
+			mutate: func(c *SettingsConfig) {
+				c.Provider = ProviderAWS
+				c.AWSAccessKey = "AKIANEW"
+				c.AWSSecretKey = "newsecret"
+				c.StoredAWSAccessKey = "AKIASTORED"
+			},
+		},
+		{
+			name: "aws key id still required even if stored",
+			mutate: func(c *SettingsConfig) {
+				c.Provider = ProviderAWS
+				c.StoredAWSAccessKey = "AKIASTORED"
+			},
+			wantErr: "AWS Access Key ID is required",
+		},
+		{
+			name: "hetzner blank token keeps stored token",
+			mutate: func(c *SettingsConfig) {
+				c.Provider = ProviderHetzner
+				c.HetznerTokenStored = true
+			},
+		},
+		{
+			name: "hetzner blank token with nothing stored is rejected",
+			mutate: func(c *SettingsConfig) {
+				c.Provider = ProviderHetzner
+			},
+			wantErr: "Hetzner API Token is required",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := base
+			tt.mutate(&cfg)
+			errs := ValidateConfig(cfg)
+			if tt.wantErr == "" {
+				if len(errs) != 0 {
+					t.Fatalf("expected no errors, got %v", errs)
+				}
+				return
+			}
+			for _, e := range errs {
+				if e == tt.wantErr {
+					return
+				}
+			}
+			t.Fatalf("expected error %q, got %v", tt.wantErr, errs)
+		})
+	}
+}
+
+func TestKeepsStoredSecrets(t *testing.T) {
+	c := SettingsConfig{AWSAccessKey: "AKIA1", StoredAWSAccessKey: "AKIA1"}
+	if !c.KeepsStoredAWSSecret() {
+		t.Error("expected blank secret with matching key id to keep stored secret")
+	}
+	c.AWSSecretKey = "typed"
+	if c.KeepsStoredAWSSecret() {
+		t.Error("expected a typed secret to replace the stored one")
+	}
+	if (SettingsConfig{}).KeepsStoredHetznerToken() {
+		t.Error("expected no token to keep when nothing is stored")
+	}
+	if !(SettingsConfig{HetznerTokenStored: true}).KeepsStoredHetznerToken() {
+		t.Error("expected blank token to keep stored token")
+	}
+}

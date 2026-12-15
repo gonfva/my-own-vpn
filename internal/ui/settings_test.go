@@ -116,3 +116,48 @@ func TestSettingsWindow_SaveCallsCallbackAndHides(t *testing.T) {
 		t.Error("expected window to be hidden after save")
 	}
 }
+
+func TestSettingsWindow_StoredSecretsAreNotShownAndAreDroppedAfterSave(t *testing.T) {
+	cfg := DefaultSettingsConfig()
+	cfg.AWSAccessKey = "AKIASTORED"
+	cfg.StoredAWSAccessKey = "AKIASTORED"
+	cfg.HetznerTokenStored = true
+	s := newTestSettingsWindow(t, cfg)
+
+	var saved *SettingsConfig
+	s.SetOnSave(func(c SettingsConfig) { saved = &c })
+
+	runWithTimeout(t, "show", s.showOnMain)
+
+	if s.awsAccessKeyEntry.Text != "AKIASTORED" {
+		t.Errorf("access key id = %q, want pre-filled AKIASTORED", s.awsAccessKeyEntry.Text)
+	}
+	if s.awsSecretKeyEntry.Text != "" || s.hetznerTokenEntry.Text != "" {
+		t.Error("secret fields must be empty")
+	}
+	if s.awsSecretKeyEntry.PlaceHolder != storedSecretPlaceholder ||
+		s.hetznerTokenEntry.PlaceHolder != storedSecretPlaceholder {
+		t.Error("expected placeholders to say a secret is stored")
+	}
+
+	// Save without re-entering the secret: allowed, and the callback learns
+	// that the stored secret should be kept.
+	runWithTimeout(t, "save", s.onSaveClicked)
+	if saved == nil {
+		t.Fatal("expected save to succeed with a stored secret")
+	}
+	if !saved.KeepsStoredAWSSecret() {
+		t.Error("expected saved config to keep the stored AWS secret")
+	}
+
+	// Enter a new secret and save: the window must not keep it afterwards.
+	runWithTimeout(t, "show again", s.showOnMain)
+	s.awsSecretKeyEntry.SetText("newsecret")
+	runWithTimeout(t, "save again", s.onSaveClicked)
+	if saved.AWSSecretKey != "newsecret" {
+		t.Errorf("callback secret = %q, want newsecret", saved.AWSSecretKey)
+	}
+	if got := s.GetConfig(); got.AWSSecretKey != "" || got.HetznerToken != "" {
+		t.Error("secrets must not be kept in the settings window after save")
+	}
+}
