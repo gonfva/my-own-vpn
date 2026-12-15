@@ -225,7 +225,7 @@ func onControllerError(err error) {
 // configToSettingsConfig converts Config to SettingsConfig (merge with empty credentials)
 func configToSettingsConfig(cfg *config.Config) ui.SettingsConfig {
 	return ui.SettingsConfig{
-		Provider:           cfg.Provider,
+		Provider:           ui.NormalizeProvider(cfg.Provider),
 		Region:             cfg.Region,
 		InstanceType:       cfg.InstanceType,
 		IdleTimeoutEnabled: cfg.IdleTimeoutEnabled,
@@ -237,7 +237,7 @@ func configToSettingsConfig(cfg *config.Config) ui.SettingsConfig {
 // settingsConfigToConfig extracts Config from SettingsConfig (strip credentials)
 func settingsConfigToConfig(settings ui.SettingsConfig) *config.Config {
 	return &config.Config{
-		Provider:           settings.Provider,
+		Provider:           strings.ToLower(settings.Provider),
 		Region:             settings.Region,
 		InstanceType:       settings.InstanceType,
 		IdleTimeoutEnabled: settings.IdleTimeoutEnabled,
