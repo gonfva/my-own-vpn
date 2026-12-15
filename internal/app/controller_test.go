@@ -367,7 +367,7 @@ func TestConnect_Success(t *testing.T) {
 	if !mockProvider.ValidateCalled {
 		t.Error("expected provider.ValidateCredentials to be called")
 	}
-	if !mockProvider.ProvisionCalled {
+	if !mockProvider.WasProvisionCalled() {
 		t.Error("expected provider.Provision to be called")
 	}
 	if !mockWG.ConnectCalled {
@@ -437,7 +437,7 @@ func TestDisconnect_Success(t *testing.T) {
 	if !mockWG.DisconnectCalled {
 		t.Error("expected wgClient.Disconnect to be called")
 	}
-	if !mockProvider.DeprovisionCalled {
+	if !mockProvider.WasDeprovisionCalled() {
 		t.Error("expected provider.Deprovision to be called")
 	}
 }
@@ -603,7 +603,7 @@ func TestConnect_ProvisionFails(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 
 	// Should have attempted cleanup (deprovision)
-	if !mockProvider.DeprovisionCalled {
+	if !mockProvider.WasDeprovisionCalled() {
 		t.Error("expected provider.Deprovision to be called during cleanup")
 	}
 
@@ -650,7 +650,7 @@ func TestConnect_WireGuardFails(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 
 	// Should have attempted cleanup (deprovision)
-	if !mockProvider.DeprovisionCalled {
+	if !mockProvider.WasDeprovisionCalled() {
 		t.Error("expected provider.Deprovision to be called during cleanup")
 	}
 
@@ -702,7 +702,7 @@ func TestDisconnect_WireGuardFails(t *testing.T) {
 	}
 
 	// Deprovision should still be called
-	if !mockProvider.DeprovisionCalled {
+	if !mockProvider.WasDeprovisionCalled() {
 		t.Error("expected provider.Deprovision to be called even after WireGuard error")
 	}
 }
@@ -883,7 +883,7 @@ func TestConnectThenDisconnect(t *testing.T) {
 	if !mockProvider.ValidateCalled {
 		t.Error("expected provider.ValidateCredentials to be called")
 	}
-	if !mockProvider.ProvisionCalled {
+	if !mockProvider.WasProvisionCalled() {
 		t.Error("expected provider.Provision to be called")
 	}
 	if !mockWG.ConnectCalled {
@@ -892,7 +892,7 @@ func TestConnectThenDisconnect(t *testing.T) {
 	if !mockWG.DisconnectCalled {
 		t.Error("expected wgClient.Disconnect to be called")
 	}
-	if !mockProvider.DeprovisionCalled {
+	if !mockProvider.WasDeprovisionCalled() {
 		t.Error("expected provider.Deprovision to be called")
 	}
 }

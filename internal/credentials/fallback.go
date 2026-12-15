@@ -223,7 +223,8 @@ func (m *fallbackManager) SaveHetzner(_ context.Context, creds HetznerCredential
 		return err
 	}
 
-	data, err := json.Marshal(creds)
+	// The serialized token is encrypted by saveStore before it touches disk.
+	data, err := json.Marshal(creds) //nolint:gosec // G117: marshaled only into the encrypted store
 	if err != nil {
 		return err
 	}

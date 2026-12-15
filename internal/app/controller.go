@@ -411,10 +411,10 @@ func (c *Controller) handleError(ctx context.Context, err error, message string)
 		go c.onError(err)
 	}
 
-	// Attempt cleanup in background
-	// Note: We pass the original context but cleanup may use its own
-	// context if needed to ensure resources are freed
-	go c.cleanup(ctx)
+	// Attempt cleanup in background. cleanup deliberately uses a fresh context
+	// so cloud resources are freed even if ctx has been cancelled.
+	go c.cleanup(ctx) //nolint:gosec // G118: fresh context is intentional, see cleanup
+
 }
 
 // cleanup performs cleanup after error
