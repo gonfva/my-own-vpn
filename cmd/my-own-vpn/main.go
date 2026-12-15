@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"github.com/gonfva/my-own-vpn/internal/app"
@@ -23,7 +25,8 @@ var (
 	tray           *ui.TrayApp
 	settingsWindow *ui.SettingsWindow
 	controller     *app.Controller
-	appConfig      *config.Config
+	appConfig      *config.Config // guarded by appConfigMu once the UI runs
+	appConfigMu    sync.Mutex
 	credsMgr       credentials.Manager
 )
 
@@ -112,7 +115,21 @@ func onDisconnect() {
 	}()
 }
 
+// credentialLoadTimeout bounds how long opening Settings waits for the
+// credential store (keychain prompts or a slow disk).
+const credentialLoadTimeout = 10 * time.Second
+
+// onSettings runs off the UI thread (the tray starts it in a goroutine), so it
+// can read the credential store before showing the window.
 func onSettings() {
+	ctx, cancel := context.WithTimeout(context.Background(), credentialLoadTimeout)
+	defer cancel()
+
+	appConfigMu.Lock()
+	cfg := configToSettingsConfig(appConfig)
+	appConfigMu.Unlock()
+
+	settingsWindow.LoadConfig(withStoredCredentials(ctx, credsMgr, cfg))
 	settingsWindow.Show()
 }
 
@@ -120,46 +137,28 @@ func onSettingsSaved(settingsConfig ui.SettingsConfig) {
 	fmt.Printf("Settings saved - Provider: %s, Region: %s\n", settingsConfig.Provider, settingsConfig.Region)
 
 	// Extract non-sensitive config
-	appConfig = settingsConfigToConfig(settingsConfig)
+	newConfig := settingsConfigToConfig(settingsConfig)
 
 	// Save to disk
-	if err := config.Save(appConfig); err != nil {
+	if err := config.Save(newConfig); err != nil {
 		fmt.Printf("Failed to save config: %v\n", err)
 		tray.SetError(fmt.Sprintf("Failed to save settings: %v", err))
 		return
 	}
 
-	// Store credentials in credential manager
-	ctx := context.Background()
-	providerType := strings.ToLower(settingsConfig.Provider)
-	switch providerType {
-	case "aws":
-		if settingsConfig.AWSAccessKey != "" || settingsConfig.AWSSecretKey != "" {
-			err := credsMgr.SaveAWS(ctx, credentials.AWSCredentials{
-				AccessKeyID:     settingsConfig.AWSAccessKey,
-				SecretAccessKey: settingsConfig.AWSSecretKey,
-			})
-			if err != nil {
-				fmt.Printf("Failed to save AWS credentials: %v\n", err)
-				tray.SetError(fmt.Sprintf("Failed to save credentials: %v", err))
-				return
-			}
-		}
-	case "hetzner":
-		if settingsConfig.HetznerToken != "" {
-			err := credsMgr.SaveHetzner(ctx, credentials.HetznerCredentials{
-				APIToken: settingsConfig.HetznerToken,
-			})
-			if err != nil {
-				fmt.Printf("Failed to save Hetzner credentials: %v\n", err)
-				tray.SetError(fmt.Sprintf("Failed to save credentials: %v", err))
-				return
-			}
-		}
+	appConfigMu.Lock()
+	appConfig = newConfig
+	appConfigMu.Unlock()
+
+	// Store credentials in credential manager (blank secrets keep stored ones)
+	if err := saveCredentials(context.Background(), credsMgr, settingsConfig); err != nil {
+		fmt.Printf("%v\n", err)
+		tray.SetError(err.Error())
+		return
 	}
 
 	// Update controller config
-	controller.SetConfig(appConfig)
+	controller.SetConfig(newConfig)
 
 	fmt.Println("Configuration saved successfully")
 }
@@ -230,7 +229,7 @@ func configToSettingsConfig(cfg *config.Config) ui.SettingsConfig {
 		InstanceType:       cfg.InstanceType,
 		IdleTimeoutEnabled: cfg.IdleTimeoutEnabled,
 		IdleTimeoutMinutes: cfg.IdleTimeoutMinutes,
-		// Credentials left empty - will be loaded from credential manager in future
+		// Credentials are filled in by withStoredCredentials when Settings opens
 	}
 }
 
