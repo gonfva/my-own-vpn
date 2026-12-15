@@ -117,8 +117,14 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 	}
 	p.sessionID = sessionID
 
-	// Step 1: Create networking infrastructure (VPC, IGW, Subnet, Route Table, Security Group)
-	if err := p.createNetworking(ctx); err != nil {
+	instanceType := cfg.InstanceType
+	if instanceType == "" {
+		instanceType = defaultInstanceType
+	}
+
+	// Step 1: Create networking infrastructure (VPC, IGW, Subnet, Route Table, Security Group).
+	// The subnet goes in an Availability Zone that offers the instance type.
+	if err := p.createNetworking(ctx, instanceType); err != nil {
 		// Attempt to clean up any partially created resources
 		_ = p.deleteNetworking(ctx)
 		_ = clearState()
@@ -132,7 +138,7 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 	}
 
 	// Step 2: Launch EC2 instance with WireGuard user-data
-	if err := p.launchInstance(ctx, cfg.InstanceType); err != nil {
+	if err := p.launchInstance(ctx, instanceType); err != nil {
 		// Clean up on failure
 		_ = p.deleteKeyPair(ctx)
 		_ = p.deleteNetworking(ctx)

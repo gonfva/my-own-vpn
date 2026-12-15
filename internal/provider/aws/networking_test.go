@@ -166,7 +166,7 @@ func TestCreateSubnetRequiresVPC(t *testing.T) {
 		t.Fatalf("New() returned error: %v", err)
 	}
 
-	err = p.createSubnet(ctx)
+	err = p.createSubnet(ctx, "")
 	if err == nil {
 		t.Error("expected error when VPC not created")
 	}
@@ -325,7 +325,7 @@ func TestNetworkingIntegration(t *testing.T) {
 	}()
 
 	// Create all networking resources
-	if err := p.createNetworking(ctx); err != nil {
+	if err := p.createNetworking(ctx, defaultInstanceType); err != nil {
 		t.Fatalf("createNetworking() returned error: %v", err)
 	}
 
@@ -394,7 +394,11 @@ func TestNetworkingCreationOrder(t *testing.T) {
 	}
 
 	t.Log("Creating Subnet...")
-	if err := p.createSubnet(ctx); err != nil {
+	zone, err := p.availabilityZoneForInstanceType(ctx, defaultInstanceType)
+	if err != nil {
+		t.Fatalf("availabilityZoneForInstanceType() returned error: %v", err)
+	}
+	if err := p.createSubnet(ctx, zone); err != nil {
 		t.Fatalf("createSubnet() returned error: %v", err)
 	}
 	if p.subnetID == "" {
@@ -415,5 +419,40 @@ func TestNetworkingCreationOrder(t *testing.T) {
 	}
 	if p.securityGroupID == "" {
 		t.Fatal("securityGroupID should be set after createSecurityGroup")
+	}
+}
+
+func TestPickAvailabilityZone(t *testing.T) {
+	tests := []struct {
+		name   string
+		zones  []string
+		want   string
+		wantOK bool
+	}{
+		{name: "no zones", zones: nil, want: "", wantOK: false},
+		{name: "single zone", zones: []string{"us-east-1b"}, want: "us-east-1b", wantOK: true},
+		{
+			name:   "picks first zone in sorted order",
+			zones:  []string{"us-east-1f", "us-east-1c", "us-east-1a", "us-east-1d"},
+			want:   "us-east-1a",
+			wantOK: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := pickAvailabilityZone(tt.zones)
+			if got != tt.want || ok != tt.wantOK {
+				t.Errorf("pickAvailabilityZone(%v) = (%q, %v), want (%q, %v)", tt.zones, got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestPickAvailabilityZoneDoesNotModifyInput(t *testing.T) {
+	zones := []string{"us-east-1f", "us-east-1a"}
+	pickAvailabilityZone(zones)
+	if zones[0] != "us-east-1f" || zones[1] != "us-east-1a" {
+		t.Errorf("input slice was modified: %v", zones)
 	}
 }

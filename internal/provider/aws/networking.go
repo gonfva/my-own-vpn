@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -125,17 +126,66 @@ func (p *Provider) createInternetGateway(ctx context.Context) error {
 	return nil
 }
 
+// availabilityZoneForInstanceType returns an Availability Zone in the
+// provider's region that offers instanceType. Not every instance type is
+// available in every zone (e.g. t3.micro is not offered in us-east-1e), and a
+// subnet created without an explicit zone lands in one AWS picks, which can
+// make RunInstances fail later with an "Unsupported" error.
+func (p *Provider) availabilityZoneForInstanceType(ctx context.Context, instanceType string) (string, error) {
+	var zones []string
+	paginator := ec2.NewDescribeInstanceTypeOfferingsPaginator(p.ec2Client, &ec2.DescribeInstanceTypeOfferingsInput{
+		LocationType: types.LocationTypeAvailabilityZone,
+		Filters: []types.Filter{
+			{Name: aws.String("instance-type"), Values: []string{instanceType}},
+		},
+	})
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(ctx)
+		if err != nil {
+			return "", fmt.Errorf("failed to look up Availability Zones offering %s: %w", instanceType, err)
+		}
+		for _, offering := range page.InstanceTypeOfferings {
+			if offering.Location != nil {
+				zones = append(zones, *offering.Location)
+			}
+		}
+	}
+
+	zone, ok := pickAvailabilityZone(zones)
+	if !ok {
+		return "", fmt.Errorf("instance type %s is not offered in any Availability Zone of region %s", instanceType, p.region)
+	}
+	return zone, nil
+}
+
+// pickAvailabilityZone deterministically chooses one zone from the offered
+// zones (the lexicographically first one), so repeated connects behave the same.
+func pickAvailabilityZone(zones []string) (string, bool) {
+	if len(zones) == 0 {
+		return "", false
+	}
+	sorted := append([]string(nil), zones...)
+	sort.Strings(sorted)
+	return sorted[0], true
+}
+
 // createSubnet creates a public subnet in the VPC with auto-assign public IP enabled.
-func (p *Provider) createSubnet(ctx context.Context) error {
+// If availabilityZone is empty, AWS chooses the zone.
+func (p *Provider) createSubnet(ctx context.Context, availabilityZone string) error {
 	if p.vpcID == "" {
 		return fmt.Errorf("VPC must be created before subnet")
 	}
 
-	result, err := p.ec2Client.CreateSubnet(ctx, &ec2.CreateSubnetInput{
+	input := &ec2.CreateSubnetInput{
 		VpcId:             aws.String(p.vpcID),
 		CidrBlock:         aws.String(subnetCIDR),
 		TagSpecifications: p.getTagSpecifications(types.ResourceTypeSubnet),
-	})
+	}
+	if availabilityZone != "" {
+		input.AvailabilityZone = aws.String(availabilityZone)
+	}
+
+	result, err := p.ec2Client.CreateSubnet(ctx, input)
 	if err != nil {
 		return fmt.Errorf("failed to create subnet: %w", err)
 	}
@@ -252,7 +302,15 @@ func (p *Provider) createSecurityGroup(ctx context.Context) error {
 }
 
 // createNetworking creates all networking infrastructure in the correct order.
-func (p *Provider) createNetworking(ctx context.Context) error {
+// The subnet is placed in an Availability Zone that offers instanceType.
+func (p *Provider) createNetworking(ctx context.Context, instanceType string) error {
+	// Resolve the zone first so an unsupported instance type fails before
+	// anything is created.
+	zone, err := p.availabilityZoneForInstanceType(ctx, instanceType)
+	if err != nil {
+		return err
+	}
+
 	if err := p.createVPC(ctx); err != nil {
 		return err
 	}
@@ -261,7 +319,7 @@ func (p *Provider) createNetworking(ctx context.Context) error {
 		return err
 	}
 
-	if err := p.createSubnet(ctx); err != nil {
+	if err := p.createSubnet(ctx, zone); err != nil {
 		return err
 	}
 
