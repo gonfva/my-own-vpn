@@ -23,6 +23,110 @@ When disconnecting:
 - **Cost Visibility** - Shows estimated running costs and usage metrics
 - **Idle Timeout** - Optional auto-disconnect after period of inactivity
 
+## AWS Permissions
+
+Create a dedicated IAM user for the app and give it only the policy below rather
+than broad EC2 or administrator access. The app needs no IAM permissions.
+
+Every resource the app creates is tagged `Application=my-own-vpn`. Deleting and
+terminating are allowed only on resources with that tag, so credentials that leak
+cannot be used to delete your other EC2 resources.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadOnlyLookups",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeRegions",
+        "ec2:DescribeInstanceTypeOfferings",
+        "ec2:DescribeImages",
+        "ec2:DescribeInstances",
+        "ec2:DescribeVpcs",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeInternetGateways",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeKeyPairs",
+        "ec2:GetConsoleOutput"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "CreateAndConfigure",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateVpc",
+        "ec2:ModifyVpcAttribute",
+        "ec2:CreateInternetGateway",
+        "ec2:AttachInternetGateway",
+        "ec2:DetachInternetGateway",
+        "ec2:CreateSubnet",
+        "ec2:ModifySubnetAttribute",
+        "ec2:CreateRouteTable",
+        "ec2:CreateRoute",
+        "ec2:AssociateRouteTable",
+        "ec2:DisassociateRouteTable",
+        "ec2:CreateSecurityGroup",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:CreateKeyPair",
+        "ec2:RunInstances"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "TagOnlyWhileCreating",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:CreateAction": [
+            "CreateVpc", "CreateInternetGateway", "CreateSubnet",
+            "CreateRouteTable", "CreateSecurityGroup", "CreateKeyPair",
+            "RunInstances"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DestroyOnlyAppResources",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:TerminateInstances",
+        "ec2:DeleteVpc",
+        "ec2:DeleteInternetGateway",
+        "ec2:DeleteSubnet",
+        "ec2:DeleteRouteTable",
+        "ec2:DeleteSecurityGroup",
+        "ec2:DeleteKeyPair"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "ec2:ResourceTag/Application": "my-own-vpn" }
+      }
+    }
+  ]
+}
+```
+
+Notes:
+
+- `sts:GetCallerIdentity`, which the app uses to check your credentials, is always
+  allowed and does not need to be granted.
+- To stop the credentials being used in regions you never pick, you can add
+  `"Condition": {"StringEquals": {"aws:RequestedRegion": ["us-east-1"]}}` to the
+  statements that create or delete resources. Do not add it to the read-only
+  statement, because `ec2:DescribeRegions` fills the region list.
+- If a connect or disconnect fails with `UnauthorizedOperation`, the console
+  shows which action was denied.
+- The VPN server requires IMDSv2. To manage it with AWS Systems Manager (for
+  example, to get a shell through Session Manager), turn on **Default Host
+  Management Configuration** in Systems Manager for each region you use. The
+  app does not create IAM roles for its instances.
+
 ## Target Platforms
 
 - Windows
