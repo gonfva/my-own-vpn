@@ -1,4 +1,4 @@
-.PHONY: all build build-windows test lint fmt clean tools check security tools-security
+.PHONY: all build build-windows build-windows-debug test test-windows windows-dev lint fmt clean tools check security tools-security
 
 # Binary name
 BINARY_NAME=my-own-vpn
@@ -9,16 +9,39 @@ LDFLAGS=-s -w -X main.Version=$(VERSION)
 # Windows-specific LDFLAGS to hide console window
 LDFLAGS_WINDOWS=$(LDFLAGS) -H windowsgui
 
+# Windows cross-compilation (CGO is required for Fyne UI and system tray)
+WINDOWS_CC?=x86_64-w64-mingw32-gcc
+WINDOWS_ENV=GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=$(WINDOWS_CC)
+WINDOWS_DOWNLOADS?=$(shell win_home=$$(cmd.exe /C 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r'); [ -n "$$win_home" ] && echo "$$(wslpath "$$win_home")/Downloads")
+
 all: lint test build
 
 build:
 	go build -ldflags="$(LDFLAGS)" -o $(BINARY_NAME) ./cmd/my-own-vpn
 
 build-windows:
-	GOOS=windows GOARCH=amd64 go build -ldflags="$(LDFLAGS_WINDOWS)" -o $(BINARY_NAME).exe ./cmd/my-own-vpn
+	$(WINDOWS_ENV) go build -ldflags="$(LDFLAGS_WINDOWS)" -o $(BINARY_NAME).exe ./cmd/my-own-vpn
+
+# Windows build with console window kept open for viewing debug logs
+build-windows-debug:
+	$(WINDOWS_ENV) go build -ldflags="$(LDFLAGS)" -o $(BINARY_NAME).exe ./cmd/my-own-vpn
 
 test:
 	go test -v -race ./...
+
+# Run unit tests compiled as Windows binaries (executes on Windows host via WSL interop)
+test-windows:
+	$(WINDOWS_ENV) go test -v ./...
+
+# Run Windows tests, build debug .exe (with console logs), and copy to Windows Downloads
+windows-dev: test-windows build-windows-debug
+	@if [ -z "$(WINDOWS_DOWNLOADS)" ] || [ ! -d "$(WINDOWS_DOWNLOADS)" ]; then \
+		echo "Error: Could not find Windows Downloads directory ($(WINDOWS_DOWNLOADS))."; \
+		echo "Pass WINDOWS_DOWNLOADS=/mnt/c/Users/<you>/Downloads to override."; \
+		exit 1; \
+	fi
+	cp $(BINARY_NAME).exe "$(WINDOWS_DOWNLOADS)/$(BINARY_NAME).exe"
+	@echo "Copied $(BINARY_NAME).exe to $(WINDOWS_DOWNLOADS)/$(BINARY_NAME).exe"
 
 lint:
 	golangci-lint run
@@ -28,12 +51,12 @@ fmt:
 	goimports -w .
 
 clean:
-	rm -f $(BINARY_NAME)
+	rm -f $(BINARY_NAME) $(BINARY_NAME).exe
 	rm -rf dist/
 
 # Install development tools
 tools:
-	go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
 	go install golang.org/x/tools/cmd/goimports@latest
 
 # Run all checks (useful before committing)
