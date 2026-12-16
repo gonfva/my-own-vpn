@@ -119,7 +119,12 @@ func (t *TrayApp) Setup() {
 		t.mCost = fyne.NewMenuItem("Session Cost: $0.00", nil)
 		t.mCost.Disabled = true
 
-		t.mConsole = fyne.NewMenuItem("Show Console", func() {
+		Console.ProtectConsole()
+		consoleLabel := "Show Console"
+		if Console.IsConsoleVisible() {
+			consoleLabel = "Hide Console"
+		}
+		t.mConsole = fyne.NewMenuItem(consoleLabel, func() {
 			t.toggleConsole()
 		})
 		// Console toggle is only available on Windows
@@ -130,11 +135,15 @@ func (t *TrayApp) Setup() {
 		quitItem := fyne.NewMenuItem("Quit", func() {
 			t.mu.RLock()
 			cb := t.onQuit
+			app := t.fyneApp
 			t.mu.RUnlock()
 			if cb != nil {
-				cb()
+				go cb()
+				return
 			}
-			t.fyneApp.Quit()
+			if app != nil {
+				app.Quit()
+			}
 		})
 
 		// Build the menu

@@ -51,6 +51,9 @@ type Controller struct {
 	activeProvider provider.Provider
 	serverInfo     *provider.ServerInfo
 	clientKeyPair  *wireguard.KeyPair
+
+	// Tracks in-flight async operations (doConnect, doDisconnect, cleanup)
+	opWG sync.WaitGroup
 }
 
 // validTransitions defines allowed state transitions
@@ -105,6 +108,12 @@ func (c *Controller) State() State {
 	return c.state
 }
 
+// IsActive reports whether the controller has an active connection or in-flight
+// provisioning/teardown operation.
+func (c *Controller) IsActive() bool {
+	return c.State() != StateDisconnected
+}
+
 // SetOnStateChange sets the callback function called when state changes
 func (c *Controller) SetOnStateChange(callback func(state State, message string)) {
 	c.mu.Lock()
@@ -139,10 +148,14 @@ func (c *Controller) Connect(ctx context.Context) error {
 		c.mu.Unlock()
 		return err
 	}
+	c.opWG.Add(1)
 	c.mu.Unlock()
 
 	// Launch async operation
-	go c.doConnect(ctx)
+	go func() {
+		defer c.opWG.Done()
+		c.doConnect(ctx)
+	}()
 
 	return nil
 }
@@ -163,10 +176,14 @@ func (c *Controller) Disconnect(ctx context.Context) error {
 		c.mu.Unlock()
 		return err
 	}
+	c.opWG.Add(1)
 	c.mu.Unlock()
 
 	// Launch async operation
-	go c.doDisconnect(ctx)
+	go func() {
+		defer c.opWG.Done()
+		c.doDisconnect(ctx)
+	}()
 
 	return nil
 }
@@ -180,6 +197,58 @@ func (c *Controller) Cancel() {
 	if c.cancelFunc != nil {
 		c.cancelFunc()
 		c.cancelFunc = nil
+	}
+}
+
+// Shutdown disconnects any active WireGuard tunnel, cancels any in-progress
+// provisioning/connection, and deprovisions cloud resources before returning.
+// It blocks until the controller reaches StateDisconnected or ctx expires.
+func (c *Controller) Shutdown(ctx context.Context) error {
+	for {
+		c.mu.Lock()
+		state := c.state
+		switch state {
+		case StateDisconnected:
+			c.mu.Unlock()
+			return nil
+
+		case StateConnected:
+			if err := c.setState(StateDisconnecting, "Disconnecting..."); err != nil {
+				c.mu.Unlock()
+				return err
+			}
+			c.opWG.Add(1)
+			c.mu.Unlock()
+			go func() {
+				defer c.opWG.Done()
+				c.doDisconnect(ctx)
+			}()
+
+		case StateProvisioning, StateConnecting:
+			if c.cancelFunc != nil {
+				c.cancelFunc()
+				c.cancelFunc = nil
+			}
+			c.mu.Unlock()
+
+		default:
+			// StateDisconnecting, StateDeprovisioning, StateError:
+			// teardown/cleanup is already running; wait for it below.
+			c.mu.Unlock()
+		}
+
+		done := make(chan struct{})
+		go func() {
+			c.opWG.Wait()
+			close(done)
+		}()
+
+		select {
+		case <-done:
+			// Loop to re-check state (e.g., if a connect finished right before cancel).
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }
 
@@ -348,6 +417,12 @@ func (c *Controller) doConnect(ctx context.Context) {
 		return
 	}
 
+	// Check for cancellation before marking connected
+	if ctx.Err() != nil {
+		c.handleError(ctx, ctx.Err(), "Operation cancelled during connection")
+		return
+	}
+
 	// Step 8: Transition to Connected
 	c.mu.Lock()
 	if err := c.setState(StateConnected, "Connected successfully"); err != nil {
@@ -419,7 +494,11 @@ func (c *Controller) handleError(ctx context.Context, err error, message string)
 
 	// Attempt cleanup in background. cleanup deliberately uses a fresh context
 	// so cloud resources are freed even if ctx has been cancelled.
-	go c.cleanup(ctx) //nolint:gosec // G118: fresh context is intentional, see cleanup
+	c.opWG.Add(1)
+	go func() {
+		defer c.opWG.Done()
+		c.cleanup(ctx) //nolint:gosec // G118: fresh context is intentional, see cleanup
+	}()
 
 }
 
