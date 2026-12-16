@@ -1,6 +1,6 @@
 module github.com/gonfva/my-own-vpn
 
-go 1.24.3
+go 1.27.4
 
 require (
 	fyne.io/fyne/v2 v2.7.3
