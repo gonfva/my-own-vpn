@@ -70,7 +70,7 @@ func TestGenerateUserData(t *testing.T) {
 		"apt-get install -y wireguard",
 		"wg genkey",
 		"/etc/wireguard/wg0.conf",
-		"Address = 10.0.0.1/24",
+		"Address = 10.66.66.1/24",
 		"ListenPort = 51820",
 		"WIREGUARD_PUBKEY=",
 		"WIREGUARD_READY=true",

@@ -62,16 +62,16 @@ chmod 600 /etc/wireguard/server_private.key
 SERVER_PRIVATE=$(cat /etc/wireguard/server_private.key)
 
 # Get the primary network interface
-PRIMARY_IFACE=$(ip route | grep default | awk '{print $5}' | head -n1)
+PRIMARY_IFACE=$(ip route show default | awk '{print $5; exit}')
 
 # Create WireGuard config
 cat > /etc/wireguard/wg0.conf << WGEOF
 [Interface]
-Address = 10.0.0.1/24
+Address = SERVER_ADDRESS_PLACEHOLDER
 ListenPort = 51820
 PrivateKey = $SERVER_PRIVATE
-PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o $PRIMARY_IFACE -j MASQUERADE
-PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o $PRIMARY_IFACE -j MASQUERADE
+PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -A FORWARD -o wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o $PRIMARY_IFACE -j MASQUERADE; iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o $PRIMARY_IFACE -j MASQUERADE; iptables -t mangle -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
 
 [Peer]
 PublicKey = CLIENT_PUBLIC_KEY_PLACEHOLDER
@@ -81,8 +81,8 @@ WGEOF
 chmod 600 /etc/wireguard/wg0.conf
 
 # Enable IP forwarding
-echo "net.ipv4.ip_forward=1" >> /etc/sysctl.conf
-sysctl -p
+echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-wireguard.conf
+sysctl -w net.ipv4.ip_forward=1
 
 # Start WireGuard
 systemctl enable wg-quick@wg0
@@ -95,6 +95,7 @@ echo "WIREGUARD_READY=true"
 echo "WireGuard setup complete!"
 `
 	return strings.NewReplacer(
+		"SERVER_ADDRESS_PLACEHOLDER", provider.ServerTunnelAddress,
 		"CLIENT_PUBLIC_KEY_PLACEHOLDER", clientPublicKey,
 		"CLIENT_ADDRESS_PLACEHOLDER", provider.ClientTunnelAddress,
 	).Replace(script)

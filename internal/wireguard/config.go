@@ -14,7 +14,7 @@ import (
 type Config struct {
 	// PrivateKey is the client's private key (base64 encoded)
 	PrivateKey string
-	// Address is the client's IP address in CIDR notation (e.g., "10.0.0.2/32")
+	// Address is the client's IP address in CIDR notation (e.g., "10.66.66.2/32")
 	Address string
 	// DNS is a list of DNS servers to use when connected
 	DNS []string
@@ -77,12 +77,15 @@ func (c *Config) WriteToFile(path string) error {
 	return nil
 }
 
-// DefaultConfig returns a Config with sensible defaults for a full-tunnel VPN.
+// DefaultConfig returns a Config with sensible defaults for an IPv4 full-tunnel VPN.
 // The PrivateKey, ServerPublicKey, and ServerEndpoint must still be set.
+// AllowedIPs routes IPv4 only because the provisioned VPN servers only configure
+// an IPv4 tunnel; including ::/0 without IPv6 server support causes Windows to
+// blackhole IPv6 traffic (e.g. hanging browser loads on dual-stack sites).
 func DefaultConfig() *Config {
 	return &Config{
 		Address:    provider.ClientTunnelAddress,
 		DNS:        []string{"1.1.1.1", "1.0.0.1"},
-		AllowedIPs: []string{"0.0.0.0/0", "::/0"},
+		AllowedIPs: []string{"0.0.0.0/0"},
 	}
 }

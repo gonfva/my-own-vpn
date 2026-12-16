@@ -167,7 +167,7 @@ func TestConfigWriteToFileCreatesParentDir(t *testing.T) {
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
 
-	if cfg.Address != "10.0.0.2/32" {
+	if cfg.Address != "10.66.66.2/32" {
 		t.Errorf("unexpected default address: %s", cfg.Address)
 	}
 
@@ -179,23 +179,7 @@ func TestDefaultConfig(t *testing.T) {
 		t.Error("unexpected default DNS servers")
 	}
 
-	if len(cfg.AllowedIPs) != 2 {
-		t.Errorf("expected 2 allowed IPs, got %d", len(cfg.AllowedIPs))
-	}
-
-	// Check it includes both IPv4 and IPv6 catch-all
-	foundIPv4 := false
-	foundIPv6 := false
-	for _, ip := range cfg.AllowedIPs {
-		if ip == "0.0.0.0/0" {
-			foundIPv4 = true
-		}
-		if ip == "::/0" {
-			foundIPv6 = true
-		}
-	}
-
-	if !foundIPv4 || !foundIPv6 {
-		t.Error("default AllowedIPs should include both IPv4 and IPv6 catch-all")
+	if len(cfg.AllowedIPs) != 1 || cfg.AllowedIPs[0] != "0.0.0.0/0" {
+		t.Errorf("expected IPv4-only AllowedIPs [0.0.0.0/0], got %v", cfg.AllowedIPs)
 	}
 }
