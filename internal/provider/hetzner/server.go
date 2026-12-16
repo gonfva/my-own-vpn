@@ -39,8 +39,11 @@ const (
 )
 
 // generateUserData returns the cloud-init script to install and configure WireGuard.
-func generateUserData() string {
-	return `#!/bin/bash
+// The script generates keys on the server, adds the client as the server's
+// only peer, and prints the server public key.
+// clientPublicKey must have passed provider.ValidateWireGuardPublicKey.
+func generateUserData(clientPublicKey string) string {
+	script := `#!/bin/bash
 set -e
 
 # Log output for debugging
@@ -69,6 +72,10 @@ ListenPort = 51820
 PrivateKey = $SERVER_PRIVATE
 PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o $PRIMARY_IFACE -j MASQUERADE
 PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o $PRIMARY_IFACE -j MASQUERADE
+
+[Peer]
+PublicKey = CLIENT_PUBLIC_KEY_PLACEHOLDER
+AllowedIPs = CLIENT_ADDRESS_PLACEHOLDER
 WGEOF
 
 chmod 600 /etc/wireguard/wg0.conf
@@ -87,6 +94,10 @@ echo "WIREGUARD_PUBKEY=$SERVER_PUBKEY"
 echo "WIREGUARD_READY=true"
 echo "WireGuard setup complete!"
 `
+	return strings.NewReplacer(
+		"CLIENT_PUBLIC_KEY_PLACEHOLDER", clientPublicKey,
+		"CLIENT_ADDRESS_PLACEHOLDER", provider.ClientTunnelAddress,
+	).Replace(script)
 }
 
 // sshKeyPair holds the generated SSH key pair
@@ -242,7 +253,7 @@ func (p *Provider) createServer(ctx context.Context, cfg provider.ProvisionConfi
 		Location:   loc,
 		SSHKeys:    []*hcloud.SSHKey{sshKey},
 		Firewalls:  firewalls,
-		UserData:   generateUserData(),
+		UserData:   generateUserData(cfg.ClientPublicKey),
 		Labels:     p.getLabels(),
 	})
 	if err != nil {

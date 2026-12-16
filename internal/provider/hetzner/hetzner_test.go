@@ -123,8 +123,9 @@ func TestProvisionFailsWithInvalidCredentials(t *testing.T) {
 	ctx := context.Background()
 	// Provision should fail due to invalid credentials
 	_, err = p.Provision(ctx, provider.ProvisionConfig{
-		Region:       "fsn1",
-		InstanceType: "cx11",
+		Region:          "fsn1",
+		InstanceType:    "cx11",
+		ClientPublicKey: testClientPublicKey,
 	})
 	if err == nil {
 		t.Error("expected error for invalid credentials during provision")

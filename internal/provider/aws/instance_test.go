@@ -11,7 +11,7 @@ import (
 )
 
 func TestGenerateUserData(t *testing.T) {
-	userData := generateUserData()
+	userData := generateUserData(testClientPublicKey)
 
 	// Check that the user data contains expected WireGuard setup commands
 	expectedContent := []string{
@@ -139,7 +139,7 @@ func TestLaunchInstanceRequiresSubnet(t *testing.T) {
 		t.Fatalf("New() returned error: %v", err)
 	}
 
-	err = p.launchInstance(ctx, "t3.micro")
+	err = p.launchInstance(ctx, "t3.micro", testClientPublicKey)
 	if err == nil {
 		t.Error("expected error when subnet is not created")
 	}
@@ -156,7 +156,7 @@ func TestLaunchInstanceRequiresSecurityGroup(t *testing.T) {
 	// Set subnet ID but not security group
 	p.subnetID = "subnet-12345"
 
-	err = p.launchInstance(ctx, "t3.micro")
+	err = p.launchInstance(ctx, "t3.micro", testClientPublicKey)
 	if err == nil {
 		t.Error("expected error when security group is not created")
 	}
@@ -368,7 +368,7 @@ func TestGetLatestUbuntuAMI(t *testing.T) {
 // marker lines must go to stdout (which is tee'd to the console), not be
 // redirected only to a file.
 func TestGenerateUserDataMarkersReachConsole(t *testing.T) {
-	userData := generateUserData()
+	userData := generateUserData(testClientPublicKey)
 
 	for _, marker := range []string{"WIREGUARD_PUBKEY=", "WIREGUARD_READY=true"} {
 		found := false

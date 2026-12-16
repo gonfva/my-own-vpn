@@ -135,8 +135,9 @@ func TestProvisionFailsWithInvalidCredentials(t *testing.T) {
 
 	// Provision should fail due to invalid credentials when trying to create VPC
 	_, err = p.Provision(ctx, provider.ProvisionConfig{
-		Region:       "us-east-1",
-		InstanceType: "t3.micro",
+		Region:          "us-east-1",
+		InstanceType:    "t3.micro",
+		ClientPublicKey: testClientPublicKey,
 	})
 	if err == nil {
 		t.Error("expected error for invalid credentials during provision")

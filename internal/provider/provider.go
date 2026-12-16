@@ -4,7 +4,16 @@ package provider
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 )
+
+// ClientTunnelAddress is the address the client uses inside the tunnel. The
+// server only accepts packets from the client's peer with this source address.
+const ClientTunnelAddress = "10.0.0.2/32"
+
+// wireGuardKeyLen is the length of a decoded WireGuard (Curve25519) key.
+const wireGuardKeyLen = 32
 
 // Provider is the interface that all cloud providers must implement.
 // It defines the operations needed to provision and manage VPN infrastructure.
@@ -44,6 +53,24 @@ type ProvisionConfig struct {
 	Region string
 	// InstanceType is the provider-specific instance type (e.g., "t3.micro" for AWS)
 	InstanceType string
+	// ClientPublicKey is the client's WireGuard public key (base64). The server
+	// is configured with it as its only peer; without it the server drops
+	// every handshake.
+	ClientPublicKey string
+}
+
+// ValidateWireGuardPublicKey checks that key is a standard base64 encoding of
+// a 32-byte WireGuard key. Providers call it before putting the key into the
+// server's setup script, so it also rules out shell metacharacters.
+func ValidateWireGuardPublicKey(key string) error {
+	decoded, err := base64.StdEncoding.DecodeString(key)
+	if err != nil {
+		return fmt.Errorf("invalid WireGuard public key: %w", err)
+	}
+	if len(decoded) != wireGuardKeyLen {
+		return fmt.Errorf("invalid WireGuard public key: got %d bytes, want %d", len(decoded), wireGuardKeyLen)
+	}
+	return nil
 }
 
 // ServerInfo contains information about a provisioned VPN server.

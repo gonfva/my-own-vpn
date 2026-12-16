@@ -86,6 +86,11 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 	}
 	p.sessionID = sessionID
 
+	// Check the key before creating anything: it goes into the setup script.
+	if err := provider.ValidateWireGuardPublicKey(cfg.ClientPublicKey); err != nil {
+		return nil, err
+	}
+
 	// Step 1: Create firewall
 	if err := p.createFirewall(ctx); err != nil {
 		_ = p.deleteFirewall(ctx)

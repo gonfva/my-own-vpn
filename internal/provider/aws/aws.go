@@ -117,6 +117,11 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 	}
 	p.sessionID = sessionID
 
+	// Check the key before creating anything: it goes into the setup script.
+	if err := provider.ValidateWireGuardPublicKey(cfg.ClientPublicKey); err != nil {
+		return nil, err
+	}
+
 	instanceType := cfg.InstanceType
 	if instanceType == "" {
 		instanceType = defaultInstanceType
@@ -138,7 +143,7 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 	}
 
 	// Step 2: Launch EC2 instance with WireGuard user-data
-	if err := p.launchInstance(ctx, instanceType); err != nil {
+	if err := p.launchInstance(ctx, instanceType, cfg.ClientPublicKey); err != nil {
 		// Clean up on failure
 		_ = p.deleteKeyPair(ctx)
 		_ = p.deleteNetworking(ctx)

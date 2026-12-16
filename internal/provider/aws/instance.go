@@ -10,6 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/gonfva/my-own-vpn/internal/provider"
 )
 
 // Instance constants
@@ -28,8 +29,10 @@ const (
 )
 
 // generateUserData returns the cloud-init script to install and configure WireGuard.
-// The script generates keys on the instance and outputs the public key to a log file.
-func generateUserData() string {
+// The script generates keys on the instance, adds the client as the server's
+// only peer, and prints the server public key to the console.
+// clientPublicKey must have passed provider.ValidateWireGuardPublicKey.
+func generateUserData(clientPublicKey string) string {
 	script := `#!/bin/bash
 set -e
 
@@ -56,6 +59,10 @@ ListenPort = 51820
 PrivateKey = PRIVATE_KEY_PLACEHOLDER
 PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o ens5 -j MASQUERADE; iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
 PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o ens5 -j MASQUERADE; iptables -t nat -D POSTROUTING -o eth0 -j MASQUERADE
+
+[Peer]
+PublicKey = CLIENT_PUBLIC_KEY_PLACEHOLDER
+AllowedIPs = CLIENT_ADDRESS_PLACEHOLDER
 WGEOF
 
 # Replace placeholder with actual private key
@@ -78,7 +85,10 @@ echo "WIREGUARD_PUBKEY=$SERVER_PUBKEY"
 echo "WIREGUARD_READY=true"
 echo "WireGuard setup complete!"
 `
-	return script
+	return strings.NewReplacer(
+		"CLIENT_PUBLIC_KEY_PLACEHOLDER", clientPublicKey,
+		"CLIENT_ADDRESS_PLACEHOLDER", provider.ClientTunnelAddress,
+	).Replace(script)
 }
 
 // getLatestUbuntuAMI finds the latest Ubuntu 22.04 LTS AMI for the current region.
@@ -167,7 +177,7 @@ func (p *Provider) deleteKeyPair(ctx context.Context) error {
 }
 
 // launchInstance launches an EC2 instance with WireGuard configured via user-data.
-func (p *Provider) launchInstance(ctx context.Context, instanceType string) error {
+func (p *Provider) launchInstance(ctx context.Context, instanceType, clientPublicKey string) error {
 	if p.subnetID == "" {
 		return fmt.Errorf("subnet must be created before launching instance")
 	}
@@ -193,7 +203,7 @@ func (p *Provider) launchInstance(ctx context.Context, instanceType string) erro
 	}
 
 	// Generate and encode user data
-	userData := base64.StdEncoding.EncodeToString([]byte(generateUserData()))
+	userData := base64.StdEncoding.EncodeToString([]byte(generateUserData(clientPublicKey)))
 
 	// Launch the instance
 	result, err := p.ec2Client.RunInstances(ctx, &ec2.RunInstancesInput{
