@@ -90,10 +90,10 @@ func (s *SettingsWindow) GetFyneApp() fyne.App {
 	return s.fyneApp
 }
 
-// SetOnStarted registers a callback to be called when the Fyne app has started.
-// The callback receives the fyne.App instance and is stored until RunFyneLoop is called.
-// This ensures the callback is registered immediately before the event loop starts,
-// avoiding "tray not ready" errors that occur when the app is created too early.
+// SetOnStarted registers a callback to be called right after the Fyne app is
+// created and before its event loop starts. System tray menus must be
+// registered before fyneApp.Run() so Fyne invokes trayStart() when the loop
+// starts (especially on macOS, where trayStart creates the menu bar item).
 func (s *SettingsWindow) SetOnStarted(callback func(fyne.App)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -565,11 +565,10 @@ func (s *SettingsWindow) RunFyneLoop() {
 	onStartedCallback := s.onStarted
 	s.mu.Unlock()
 
-	// Register the OnStarted callback if one was provided
+	// Run the setup callback right before fyneApp.Run() so desk.SetSystemTrayMenu
+	// registers trayStart before Fyne's runGL() checks it.
 	if onStartedCallback != nil {
-		fyneApp.Lifecycle().SetOnStarted(func() {
-			onStartedCallback(fyneApp)
-		})
+		onStartedCallback(fyneApp)
 	}
 
 	// Run the Fyne event loop (blocks until Quit is called)

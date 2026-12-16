@@ -101,10 +101,10 @@ func main() {
 		func() { shutdownCoord.ShutdownNow() },
 	)
 
-	// Initialize the system tray menu after Fyne app has started.
-	// The callback receives the Fyne app instance once it's created and the
-	// event loop is running. This avoids "tray not ready" errors that occur
-	// when the app is created too early before the event loop starts.
+	// Register the system tray menu right before Fyne starts its event loop.
+	// Fyne calls trayStart() at the beginning of Run() (before Lifecycle
+	// OnStarted), so SetSystemTrayMenu must be called before Run() — otherwise
+	// the macOS menu bar icon is never created.
 	settingsWindow.SetOnStarted(func(fyneApp fyne.App) {
 		tray.SetFyneApp(fyneApp)
 		tray.Setup()
