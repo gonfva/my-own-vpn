@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"log"
 	"sort"
 	"time"
 
@@ -310,26 +311,32 @@ func (p *Provider) createNetworking(ctx context.Context, instanceType string) er
 	if err != nil {
 		return err
 	}
+	log.Printf("[aws] Selected availability zone %s for %s", zone, instanceType)
 
 	if err := p.createVPC(ctx); err != nil {
 		return err
 	}
+	log.Printf("[aws] Created VPC %s", p.vpcID)
 
 	if err := p.createInternetGateway(ctx); err != nil {
 		return err
 	}
+	log.Printf("[aws] Created and attached Internet Gateway %s", p.internetGatewayID)
 
 	if err := p.createSubnet(ctx, zone); err != nil {
 		return err
 	}
+	log.Printf("[aws] Created subnet %s in %s", p.subnetID, zone)
 
 	if err := p.createRouteTable(ctx); err != nil {
 		return err
 	}
+	log.Printf("[aws] Created route table %s", p.routeTableID)
 
 	if err := p.createSecurityGroup(ctx); err != nil {
 		return err
 	}
+	log.Printf("[aws] Created security group %s", p.securityGroupID)
 
 	return nil
 }

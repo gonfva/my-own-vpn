@@ -12,6 +12,7 @@ func TestGetAWSHourlyRate(t *testing.T) {
 	}{
 		{"t3.micro", "us-east-1", 0.0104},
 		{"t3.micro", "eu-west-1", 0.0116},
+		{"t3.micro", "eu-south-2", 0.0110},
 		{"t3.small", "us-east-1", 0.0208},
 		{"t3.nano", "us-west-2", 0.0052},
 		{"t2.micro", "us-east-1", 0.0116},

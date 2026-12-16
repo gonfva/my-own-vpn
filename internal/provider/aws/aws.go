@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -127,10 +128,14 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 		instanceType = defaultInstanceType
 	}
 
+	log.Printf("[aws] Starting provisioning (session=%s, region=%s, instanceType=%s)", p.sessionID, p.region, instanceType)
+
 	// Step 1: Create networking infrastructure (VPC, IGW, Subnet, Route Table, Security Group).
 	// The subnet goes in an Availability Zone that offers the instance type.
+	log.Printf("[aws] Step 1/5: Creating networking infrastructure...")
 	if err := p.createNetworking(ctx, instanceType); err != nil {
 		// Attempt to clean up any partially created resources
+		log.Printf("[aws] Networking creation failed, cleaning up: %v", err)
 		_ = p.deleteNetworking(ctx)
 		_ = clearState()
 		return nil, fmt.Errorf("failed to create networking: %w", err)
@@ -139,12 +144,14 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 	// Save state after networking is created
 	if err := p.saveState(); err != nil {
 		// Log but don't fail - state persistence is for recovery
-		fmt.Printf("Warning: failed to save state: %v\n", err)
+		log.Printf("[aws] Warning: failed to save state: %v", err)
 	}
 
 	// Step 2: Launch EC2 instance with WireGuard user-data
+	log.Printf("[aws] Step 2/5: Launching EC2 instance...")
 	if err := p.launchInstance(ctx, instanceType, cfg.ClientPublicKey); err != nil {
 		// Clean up on failure
+		log.Printf("[aws] Instance launch failed, cleaning up: %v", err)
 		_ = p.deleteKeyPair(ctx)
 		_ = p.deleteNetworking(ctx)
 		_ = clearState()
@@ -153,12 +160,14 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 
 	// Save state after instance is launched
 	if err := p.saveState(); err != nil {
-		fmt.Printf("Warning: failed to save state: %v\n", err)
+		log.Printf("[aws] Warning: failed to save state: %v", err)
 	}
 
 	// Step 3: Wait for instance to be running
+	log.Printf("[aws] Step 3/5: Waiting for instance %s to reach running state...", p.instanceID)
 	if err := p.waitForInstanceRunning(ctx); err != nil {
 		// Clean up on failure
+		log.Printf("[aws] Instance failed to start, cleaning up: %v", err)
 		_ = p.terminateInstance(ctx)
 		_ = p.deleteKeyPair(ctx)
 		_ = p.deleteNetworking(ctx)
@@ -167,9 +176,11 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 	}
 
 	// Step 4: Get the public IP
+	log.Printf("[aws] Step 4/5: Fetching public IP for instance %s...", p.instanceID)
 	publicIP, err := p.getInstancePublicIP(ctx)
 	if err != nil {
 		// Clean up on failure
+		log.Printf("[aws] Failed to fetch public IP, cleaning up: %v", err)
 		_ = p.terminateInstance(ctx)
 		_ = p.deleteKeyPair(ctx)
 		_ = p.deleteNetworking(ctx)
@@ -177,11 +188,14 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 		return nil, fmt.Errorf("failed to get public IP: %w", err)
 	}
 	p.serverPublicIP = publicIP
+	log.Printf("[aws] Instance %s is running at %s", p.instanceID, publicIP)
 
 	// Step 5: Wait for WireGuard to be ready and get the public key
+	log.Printf("[aws] Step 5/5: Waiting for WireGuard setup on instance %s...", p.instanceID)
 	pubKey, err := p.waitForWireGuardReady(ctx)
 	if err != nil {
 		// Clean up on failure
+		log.Printf("[aws] WireGuard setup failed, cleaning up resources: %v", err)
 		_ = p.terminateInstance(ctx)
 		_ = p.deleteKeyPair(ctx)
 		_ = p.deleteNetworking(ctx)
@@ -189,10 +203,11 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 		return nil, fmt.Errorf("failed waiting for WireGuard: %w", err)
 	}
 	p.serverPublicKey = pubKey
+	log.Printf("[aws] Provisioning complete (instance=%s, ip=%s)", p.instanceID, publicIP)
 
 	// Save final state
 	if err := p.saveState(); err != nil {
-		fmt.Printf("Warning: failed to save state: %v\n", err)
+		log.Printf("[aws] Warning: failed to save state: %v", err)
 	}
 
 	return &provider.ServerInfo{

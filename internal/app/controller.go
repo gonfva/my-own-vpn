@@ -269,6 +269,7 @@ func (c *Controller) doConnect(ctx context.Context) {
 		return
 	}
 
+	log.Printf("[controller] Creating %s provider for region %s...", cfg.Provider, cfg.Region)
 	prov, err := c.providerFactory(ctx, cfg.Provider, cfg.Region)
 	if err != nil {
 		c.handleError(ctx, err, fmt.Sprintf("Failed to create provider: %v", err))
@@ -280,6 +281,7 @@ func (c *Controller) doConnect(ctx context.Context) {
 	c.mu.Unlock()
 
 	// Step 3: Validate credentials
+	log.Printf("[controller] Validating %s credentials...", cfg.Provider)
 	if err := prov.ValidateCredentials(ctx); err != nil {
 		c.handleError(ctx, err, fmt.Sprintf("Invalid credentials: %v", err))
 		return
@@ -292,6 +294,7 @@ func (c *Controller) doConnect(ctx context.Context) {
 	}
 
 	// Step 4: Generate WireGuard key pair
+	log.Printf("[controller] Generating WireGuard key pair...")
 	keyPair, err := wireguard.GenerateKeyPair()
 	if err != nil {
 		c.handleError(ctx, err, fmt.Sprintf("Failed to generate key pair: %v", err))
@@ -303,6 +306,7 @@ func (c *Controller) doConnect(ctx context.Context) {
 	c.mu.Unlock()
 
 	// Step 5: Provision infrastructure (already in Provisioning state)
+	log.Printf("[controller] Provisioning %s infrastructure (region=%s, instance=%s)...", cfg.Provider, cfg.Region, cfg.InstanceType)
 	serverInfo, err := prov.Provision(ctx, provider.ProvisionConfig{
 		Region:          cfg.Region,
 		InstanceType:    cfg.InstanceType,
@@ -338,6 +342,7 @@ func (c *Controller) doConnect(ctx context.Context) {
 		return
 	}
 
+	log.Printf("[controller] Connecting WireGuard tunnel to %s:%d...", serverInfo.PublicIP, serverInfo.WireGuardPort)
 	if err := c.wgClient.Connect(ctx, serverInfo, keyPair); err != nil {
 		c.handleError(ctx, err, fmt.Sprintf("Failed to connect WireGuard: %v", err))
 		return
