@@ -8,9 +8,16 @@ import (
 	"fmt"
 )
 
-// ClientTunnelAddress is the address the client uses inside the tunnel. The
-// server only accepts packets from the client's peer with this source address.
-const ClientTunnelAddress = "10.0.0.2/32"
+// WireGuard tunnel addresses. Kept in 10.66.66.0/24 so they do not overlap with
+// the AWS VPC CIDR (10.0.0.0/16) or the AWS VPC DNS resolver (10.0.0.2).
+const (
+	// ServerTunnelAddress is the address assigned to the server's wg0 interface.
+	ServerTunnelAddress = "10.66.66.1/24"
+
+	// ClientTunnelAddress is the address the client uses inside the tunnel. The
+	// server only accepts packets from the client's peer with this source address.
+	ClientTunnelAddress = "10.66.66.2/32"
+)
 
 // wireGuardKeyLen is the length of a decoded WireGuard (Curve25519) key.
 const wireGuardKeyLen = 32

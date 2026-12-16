@@ -67,30 +67,33 @@ apt-get install -y wireguard
 wg genkey | tee /etc/wireguard/server_private.key | wg pubkey > /etc/wireguard/server_public.key
 chmod 600 /etc/wireguard/server_private.key
 
-# Get server private key
+# Get server private key and primary egress network interface
 SERVER_PRIVATE=$(cat /etc/wireguard/server_private.key)
+PRIMARY_IFACE=$(ip route show default | awk '{print $5; exit}')
+echo "Using primary network interface: $PRIMARY_IFACE"
 
 # Create WireGuard config
 cat > /etc/wireguard/wg0.conf << 'WGEOF'
 [Interface]
-Address = 10.0.0.1/24
+Address = SERVER_ADDRESS_PLACEHOLDER
 ListenPort = 51820
 PrivateKey = PRIVATE_KEY_PLACEHOLDER
-PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o ens5 -j MASQUERADE; iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
-PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o ens5 -j MASQUERADE; iptables -t nat -D POSTROUTING -o eth0 -j MASQUERADE
+PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -A FORWARD -o wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o PRIMARY_IFACE_PLACEHOLDER -j MASQUERADE; iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o PRIMARY_IFACE_PLACEHOLDER -j MASQUERADE; iptables -t mangle -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
 
 [Peer]
 PublicKey = CLIENT_PUBLIC_KEY_PLACEHOLDER
 AllowedIPs = CLIENT_ADDRESS_PLACEHOLDER
 WGEOF
 
-# Replace placeholder with actual private key
+# Replace placeholders with actual private key and egress interface
 sed -i "s|PRIVATE_KEY_PLACEHOLDER|$SERVER_PRIVATE|g" /etc/wireguard/wg0.conf
+sed -i "s|PRIMARY_IFACE_PLACEHOLDER|$PRIMARY_IFACE|g" /etc/wireguard/wg0.conf
 chmod 600 /etc/wireguard/wg0.conf
 
 # Enable IP forwarding
-echo "net.ipv4.ip_forward=1" >> /etc/sysctl.conf
-sysctl -p
+echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-wireguard.conf
+sysctl -w net.ipv4.ip_forward=1
 
 # Start WireGuard
 systemctl enable wg-quick@wg0
@@ -105,6 +108,7 @@ echo "WIREGUARD_READY=true"
 echo "WireGuard setup complete!"
 `
 	return strings.NewReplacer(
+		"SERVER_ADDRESS_PLACEHOLDER", provider.ServerTunnelAddress,
 		"CLIENT_PUBLIC_KEY_PLACEHOLDER", clientPublicKey,
 		"CLIENT_ADDRESS_PLACEHOLDER", provider.ClientTunnelAddress,
 	).Replace(script)
