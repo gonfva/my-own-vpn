@@ -304,8 +304,9 @@ func (c *Controller) doConnect(ctx context.Context) {
 
 	// Step 5: Provision infrastructure (already in Provisioning state)
 	serverInfo, err := prov.Provision(ctx, provider.ProvisionConfig{
-		Region:       cfg.Region,
-		InstanceType: cfg.InstanceType,
+		Region:          cfg.Region,
+		InstanceType:    cfg.InstanceType,
+		ClientPublicKey: keyPair.PublicKeyString(),
 	})
 	if err != nil {
 		c.handleError(ctx, err, fmt.Sprintf("Failed to provision infrastructure: %v", err))

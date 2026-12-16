@@ -373,6 +373,18 @@ func TestConnect_Success(t *testing.T) {
 	if !mockWG.ConnectCalled {
 		t.Error("expected wgClient.Connect to be called")
 	}
+
+	// The server must be told the public key of the key pair the client
+	// connects with, or it drops every handshake.
+	mockProvider.mu.Lock()
+	gotKey := mockProvider.ProvisionConfig.ClientPublicKey
+	mockProvider.mu.Unlock()
+	mockWG.mu.Lock()
+	wantKey := mockWG.ClientKeyPair.PublicKeyString()
+	mockWG.mu.Unlock()
+	if gotKey == "" || gotKey != wantKey {
+		t.Errorf("Provision got ClientPublicKey %q, want the connecting key %q", gotKey, wantKey)
+	}
 }
 
 func TestDisconnect_Success(t *testing.T) {

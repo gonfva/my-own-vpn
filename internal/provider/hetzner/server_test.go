@@ -58,7 +58,7 @@ func TestGenerateSSHKeyPairUniqueness(t *testing.T) {
 }
 
 func TestGenerateUserData(t *testing.T) {
-	userData := generateUserData()
+	userData := generateUserData(testClientPublicKey)
 
 	if len(userData) == 0 {
 		t.Error("user data is empty")

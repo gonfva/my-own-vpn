@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"text/template"
+
+	"github.com/gonfva/my-own-vpn/internal/provider"
 )
 
 // Config represents a WireGuard client configuration.
@@ -79,7 +81,7 @@ func (c *Config) WriteToFile(path string) error {
 // The PrivateKey, ServerPublicKey, and ServerEndpoint must still be set.
 func DefaultConfig() *Config {
 	return &Config{
-		Address:    "10.0.0.2/32",
+		Address:    provider.ClientTunnelAddress,
 		DNS:        []string{"1.1.1.1", "1.0.0.1"},
 		AllowedIPs: []string{"0.0.0.0/0", "::/0"},
 	}
