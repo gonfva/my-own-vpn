@@ -20,6 +20,11 @@ type ConsoleController interface {
 	// ToggleConsole toggles the console visibility.
 	// Returns true if the console is now visible.
 	ToggleConsole() bool
+
+	// ProtectConsole disables the console window's Close (X) button if a
+	// console is already attached (e.g., debug builds on Windows) so closing
+	// the console cannot accidentally terminate the app without cleanup.
+	ProtectConsole()
 }
 
 // Console is the global console controller instance.

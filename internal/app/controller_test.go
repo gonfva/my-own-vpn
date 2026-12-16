@@ -926,3 +926,273 @@ func TestSetConfig(t *testing.T) {
 	}
 	c.mu.RUnlock()
 }
+
+func TestShutdownWhenDisconnected(t *testing.T) {
+	mockProvider := &MockProvider{}
+	mockWG := &MockWireGuardClient{}
+
+	c := NewController(ControllerDeps{
+		CredentialsManager: &MockCredentialsManager{},
+		WireGuardClient:    mockWG,
+		ProviderFactory: func(_ context.Context, _, _ string) (provider.Provider, error) {
+			return mockProvider, nil
+		},
+	})
+
+	if c.IsActive() {
+		t.Fatal("expected IsActive() == false when disconnected")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := c.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown() returned error: %v", err)
+	}
+
+	if c.State() != StateDisconnected {
+		t.Errorf("expected StateDisconnected, got %v", c.State())
+	}
+	if mockWG.WasDisconnectCalled() {
+		t.Error("did not expect wgClient.Disconnect to be called when disconnected")
+	}
+	if mockProvider.WasDeprovisionCalled() {
+		t.Error("did not expect provider.Deprovision to be called when disconnected")
+	}
+}
+
+func TestShutdownWhenConnected(t *testing.T) {
+	mockProvider := &MockProvider{}
+	mockWG := &MockWireGuardClient{}
+
+	c := NewController(ControllerDeps{
+		CredentialsManager: &MockCredentialsManager{},
+		WireGuardClient:    mockWG,
+		ProviderFactory: func(_ context.Context, _, _ string) (provider.Provider, error) {
+			return mockProvider, nil
+		},
+	})
+	c.SetConfig(&config.Config{
+		Provider:     "aws",
+		Region:       "us-east-1",
+		InstanceType: "t3.micro",
+	})
+
+	connected := make(chan struct{}, 1)
+	c.SetOnStateChange(func(state State, _ string) {
+		if state == StateConnected {
+			select {
+			case connected <- struct{}{}:
+			default:
+			}
+		}
+	})
+
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect() failed: %v", err)
+	}
+
+	select {
+	case <-connected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for StateConnected")
+	}
+
+	if !c.IsActive() {
+		t.Fatal("expected IsActive() == true when connected")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := c.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown() returned error: %v", err)
+	}
+
+	if c.State() != StateDisconnected {
+		t.Errorf("expected StateDisconnected after Shutdown, got %v", c.State())
+	}
+	if !mockWG.WasDisconnectCalled() {
+		t.Error("expected wgClient.Disconnect to be called during Shutdown")
+	}
+	if !mockProvider.WasDeprovisionCalled() {
+		t.Error("expected provider.Deprovision to be called during Shutdown")
+	}
+}
+
+func TestShutdownDuringProvisioning(t *testing.T) {
+	inProvision := make(chan struct{})
+	mockProvider := &MockProvider{
+		provisionHook: func(ctx context.Context) error {
+			close(inProvision)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	mockWG := &MockWireGuardClient{}
+
+	c := NewController(ControllerDeps{
+		CredentialsManager: &MockCredentialsManager{},
+		WireGuardClient:    mockWG,
+		ProviderFactory: func(_ context.Context, _, _ string) (provider.Provider, error) {
+			return mockProvider, nil
+		},
+	})
+	c.SetConfig(&config.Config{
+		Provider:     "aws",
+		Region:       "us-east-1",
+		InstanceType: "t3.micro",
+	})
+
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect() failed: %v", err)
+	}
+
+	select {
+	case <-inProvision:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Provision to start")
+	}
+
+	if !c.IsActive() {
+		t.Fatal("expected IsActive() == true during provisioning")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := c.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown() returned error: %v", err)
+	}
+
+	if c.State() != StateDisconnected {
+		t.Errorf("expected StateDisconnected after Shutdown, got %v", c.State())
+	}
+	if !mockProvider.WasDeprovisionCalled() {
+		t.Error("expected provider.Deprovision to be called during provisioning cleanup")
+	}
+}
+
+func TestShutdownWhileDisconnecting(t *testing.T) {
+	inDeprovision := make(chan struct{})
+	releaseDeprovision := make(chan struct{})
+	mockProvider := &MockProvider{
+		deprovisionHook: func(_ context.Context) error {
+			close(inDeprovision)
+			<-releaseDeprovision
+			return nil
+		},
+	}
+	mockWG := &MockWireGuardClient{}
+
+	c := NewController(ControllerDeps{
+		CredentialsManager: &MockCredentialsManager{},
+		WireGuardClient:    mockWG,
+		ProviderFactory: func(_ context.Context, _, _ string) (provider.Provider, error) {
+			return mockProvider, nil
+		},
+	})
+	c.SetConfig(&config.Config{
+		Provider:     "aws",
+		Region:       "us-east-1",
+		InstanceType: "t3.micro",
+	})
+
+	connected := make(chan struct{}, 1)
+	c.SetOnStateChange(func(state State, _ string) {
+		if state == StateConnected {
+			select {
+			case connected <- struct{}{}:
+			default:
+			}
+		}
+	})
+
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect() failed: %v", err)
+	}
+	<-connected
+
+	if err := c.Disconnect(context.Background()); err != nil {
+		t.Fatalf("Disconnect() failed: %v", err)
+	}
+	<-inDeprovision
+
+	shutdownDone := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		shutdownDone <- c.Shutdown(ctx)
+	}()
+
+	// Shutdown should wait until deprovision finishes.
+	select {
+	case err := <-shutdownDone:
+		t.Fatalf("Shutdown returned early before deprovision finished: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(releaseDeprovision)
+
+	select {
+	case err := <-shutdownDone:
+		if err != nil {
+			t.Fatalf("Shutdown() returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Shutdown did not finish after deprovision completed")
+	}
+
+	if c.State() != StateDisconnected {
+		t.Errorf("expected StateDisconnected, got %v", c.State())
+	}
+}
+
+func TestShutdownContextTimeout(t *testing.T) {
+	releaseDeprovision := make(chan struct{})
+	defer close(releaseDeprovision)
+
+	mockProvider := &MockProvider{
+		deprovisionHook: func(_ context.Context) error {
+			<-releaseDeprovision
+			return nil
+		},
+	}
+	mockWG := &MockWireGuardClient{}
+
+	c := NewController(ControllerDeps{
+		CredentialsManager: &MockCredentialsManager{},
+		WireGuardClient:    mockWG,
+		ProviderFactory: func(_ context.Context, _, _ string) (provider.Provider, error) {
+			return mockProvider, nil
+		},
+	})
+	c.SetConfig(&config.Config{
+		Provider:     "aws",
+		Region:       "us-east-1",
+		InstanceType: "t3.micro",
+	})
+
+	connected := make(chan struct{}, 1)
+	c.SetOnStateChange(func(state State, _ string) {
+		if state == StateConnected {
+			select {
+			case connected <- struct{}{}:
+			default:
+			}
+		}
+	})
+
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect() failed: %v", err)
+	}
+	<-connected
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	err := c.Shutdown(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+	}
+}

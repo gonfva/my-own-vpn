@@ -30,3 +30,6 @@ func (c *noopConsoleController) IsConsoleVisible() bool {
 func (c *noopConsoleController) ToggleConsole() bool {
 	return false
 }
+
+// ProtectConsole is a no-op on non-Windows platforms.
+func (c *noopConsoleController) ProtectConsole() {}

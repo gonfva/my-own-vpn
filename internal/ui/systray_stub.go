@@ -109,3 +109,8 @@ func (t *TrayApp) GetState() ConnectionState {
 func (t *TrayApp) Quit() {
 	// No-op in stub implementation
 }
+
+// Confirm displays a yes/no confirmation prompt (stub - always confirms without CGO)
+func (t *TrayApp) Confirm(_, _ string) bool {
+	return true
+}

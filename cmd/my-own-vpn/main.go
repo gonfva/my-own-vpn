@@ -29,6 +29,7 @@ var (
 	appConfig      *config.Config // guarded by appConfigMu once the UI runs
 	appConfigMu    sync.Mutex
 	credsMgr       credentials.Manager
+	shutdownCoord  *shutdownCoordinator
 )
 
 func main() {
@@ -93,6 +94,13 @@ func main() {
 		onQuit,
 	)
 
+	// Coordinate quit confirmation and graceful WireGuard + cloud cleanup
+	shutdownCoord = newShutdownCoordinator(controller, tray.Confirm, tray.Quit)
+	registerShutdownHandlers(
+		func() { shutdownCoord.RequestQuit(true) },
+		func() { shutdownCoord.ShutdownNow() },
+	)
+
 	// Initialize the system tray menu after Fyne app has started.
 	// The callback receives the Fyne app instance once it's created and the
 	// event loop is running. This avoids "tray not ready" errors that occur
@@ -105,6 +113,9 @@ func main() {
 	// Run Fyne event loop on main goroutine (required by GLFW on Windows/macOS)
 	// This blocks until Quit is called
 	settingsWindow.RunFyneLoop()
+
+	// Ensure resources are cleaned up even if the UI loop exited via an OS shortcut
+	shutdownCoord.ShutdownNow()
 }
 
 func onConnect() {
@@ -202,8 +213,12 @@ func createProvider(ctx context.Context, providerType, region string) (provider.
 }
 
 func onQuit() {
-	fmt.Println("Quit clicked - shutting down")
-	// The Fyne app quit is handled by the tray's quit menu item callback
+	fmt.Println("Quit clicked")
+	if shutdownCoord != nil {
+		shutdownCoord.RequestQuit(true)
+		return
+	}
+	tray.Quit()
 }
 
 func onControllerStateChange(state app.State, message string) {

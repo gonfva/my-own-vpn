@@ -103,10 +103,12 @@ type MockProvider struct {
 	mu sync.Mutex
 
 	// Control behavior
-	validateErr    error
-	provisionErr   error
-	deprovisionErr error
-	serverInfo     *provider.ServerInfo
+	validateErr     error
+	provisionErr    error
+	deprovisionErr  error
+	serverInfo      *provider.ServerInfo
+	provisionHook   func(ctx context.Context) error
+	deprovisionHook func(ctx context.Context) error
 
 	// Track calls
 	ValidateCalled    bool
@@ -126,16 +128,25 @@ func (m *MockProvider) ListRegions(_ context.Context) ([]provider.Region, error)
 	return []provider.Region{{ID: "test-region", Name: "Test Region"}}, nil
 }
 
-func (m *MockProvider) Provision(_ context.Context, cfg provider.ProvisionConfig) (*provider.ServerInfo, error) {
+func (m *MockProvider) Provision(ctx context.Context, cfg provider.ProvisionConfig) (*provider.ServerInfo, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.ProvisionCalled = true
 	m.ProvisionConfig = cfg
-	if m.provisionErr != nil {
-		return nil, m.provisionErr
+	hook := m.provisionHook
+	provErr := m.provisionErr
+	info := m.serverInfo
+	m.mu.Unlock()
+
+	if hook != nil {
+		if err := hook(ctx); err != nil {
+			return nil, err
+		}
 	}
-	if m.serverInfo != nil {
-		return m.serverInfo, nil
+	if provErr != nil {
+		return nil, provErr
+	}
+	if info != nil {
+		return info, nil
 	}
 	return &provider.ServerInfo{
 		PublicIP:        "1.2.3.4",
@@ -144,11 +155,19 @@ func (m *MockProvider) Provision(_ context.Context, cfg provider.ProvisionConfig
 	}, nil
 }
 
-func (m *MockProvider) Deprovision(_ context.Context) error {
+func (m *MockProvider) Deprovision(ctx context.Context) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.DeprovisionCalled = true
-	return m.deprovisionErr
+	hook := m.deprovisionHook
+	deprovErr := m.deprovisionErr
+	m.mu.Unlock()
+
+	if hook != nil {
+		if err := hook(ctx); err != nil {
+			return err
+		}
+	}
+	return deprovErr
 }
 
 func (m *MockProvider) GetStatus(_ context.Context) (*provider.InfraStatus, error) {
@@ -252,6 +271,13 @@ func (m *MockWireGuardClient) SetConnected(connected bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.connected = connected
+}
+
+// WasDisconnectCalled returns whether Disconnect was called (thread-safe).
+func (m *MockWireGuardClient) WasDisconnectCalled() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.DisconnectCalled
 }
 
 // Ensure MockWireGuardClient implements wireguard.Client
