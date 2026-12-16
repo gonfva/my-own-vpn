@@ -23,6 +23,13 @@ When disconnecting:
 - **Cost Visibility** - Shows estimated running costs and usage metrics
 - **Idle Timeout** - Optional auto-disconnect after period of inactivity
 
+## Prerequisites
+
+WireGuard must be installed locally before connecting:
+
+- **Windows**: Install [WireGuard for Windows](https://www.wireguard.com/install/).
+- **macOS**: Install `wireguard-tools` via Homebrew (`brew install wireguard-tools`). The Mac App Store WireGuard app alone does not include `wg-quick`.
+
 ## AWS Permissions
 
 Create a dedicated IAM user for the app and give it only the policy below rather
