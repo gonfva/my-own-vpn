@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/gonfva/my-own-vpn/internal/provider"
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
@@ -91,48 +92,61 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 		return nil, err
 	}
 
+	log.Printf("[hetzner] Starting provisioning (session=%s, region=%s, instanceType=%s)", p.sessionID, cfg.Region, cfg.InstanceType)
+
 	// Step 1: Create firewall
+	log.Printf("[hetzner] Step 1/4: Creating firewall...")
 	if err := p.createFirewall(ctx); err != nil {
+		log.Printf("[hetzner] Firewall creation failed, cleaning up: %v", err)
 		_ = p.deleteFirewall(ctx)
 		_ = clearState()
 		return nil, fmt.Errorf("failed to create firewall: %w", err)
 	}
+	log.Printf("[hetzner] Created firewall %d", p.firewallID)
 
 	// Save state after firewall is created
 	if err := p.saveState(); err != nil {
-		fmt.Printf("Warning: failed to save state: %v\n", err)
+		log.Printf("[hetzner] Warning: failed to save state: %v", err)
 	}
 
 	// Step 2: Create SSH key
+	log.Printf("[hetzner] Step 2/4: Creating SSH key...")
 	if err := p.createSSHKey(ctx); err != nil {
+		log.Printf("[hetzner] SSH key creation failed, cleaning up: %v", err)
 		_ = p.deleteSSHKey(ctx)
 		_ = p.deleteFirewall(ctx)
 		_ = clearState()
 		return nil, fmt.Errorf("failed to create SSH key: %w", err)
 	}
+	log.Printf("[hetzner] Created SSH key %d", p.sshKeyID)
 
 	// Save state after SSH key is created
 	if err := p.saveState(); err != nil {
-		fmt.Printf("Warning: failed to save state: %v\n", err)
+		log.Printf("[hetzner] Warning: failed to save state: %v", err)
 	}
 
 	// Step 3: Create server with cloud-init
+	log.Printf("[hetzner] Step 3/4: Creating server...")
 	if err := p.createServer(ctx, cfg); err != nil {
+		log.Printf("[hetzner] Server creation failed, cleaning up: %v", err)
 		_ = p.deleteServer(ctx)
 		_ = p.deleteSSHKey(ctx)
 		_ = p.deleteFirewall(ctx)
 		_ = clearState()
 		return nil, fmt.Errorf("failed to create server: %w", err)
 	}
+	log.Printf("[hetzner] Server %d is running at %s", p.serverID, p.serverPublicIP)
 
 	// Save state after server is created
 	if err := p.saveState(); err != nil {
-		fmt.Printf("Warning: failed to save state: %v\n", err)
+		log.Printf("[hetzner] Warning: failed to save state: %v", err)
 	}
 
 	// Step 4: Wait for WireGuard to be ready and get the public key
+	log.Printf("[hetzner] Step 4/4: Waiting for WireGuard setup on server %d...", p.serverID)
 	pubKey, err := p.waitForWireGuardReady(ctx)
 	if err != nil {
+		log.Printf("[hetzner] WireGuard setup failed, cleaning up: %v", err)
 		_ = p.deleteServer(ctx)
 		_ = p.deleteSSHKey(ctx)
 		_ = p.deleteFirewall(ctx)
@@ -140,10 +154,11 @@ func (p *Provider) Provision(ctx context.Context, cfg provider.ProvisionConfig) 
 		return nil, fmt.Errorf("failed waiting for WireGuard: %w", err)
 	}
 	p.serverPublicKey = pubKey
+	log.Printf("[hetzner] Provisioning complete (server=%d, ip=%s)", p.serverID, p.serverPublicIP)
 
 	// Save final state
 	if err := p.saveState(); err != nil {
-		fmt.Printf("Warning: failed to save state: %v\n", err)
+		log.Printf("[hetzner] Warning: failed to save state: %v", err)
 	}
 
 	return &provider.ServerInfo{

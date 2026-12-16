@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -26,18 +27,36 @@ const (
 
 	// wireGuardPollInterval is how often to check if WireGuard is ready
 	wireGuardPollInterval = 10 * time.Second
+
+	// Console output markers emitted by the user-data script and cloud-init.
+	wireGuardReadyMarker  = "WIREGUARD_READY=true"
+	wireGuardFailedMarker = "WIREGUARD_FAILED=true"
+	wireGuardErrorPrefix  = "WIREGUARD_ERROR="
+	cloudInitFailedMarker = "Failed to run module scripts_user"
 )
 
 // generateUserData returns the cloud-init script to install and configure WireGuard.
 // The script generates keys on the instance, adds the client as the server's
 // only peer, and prints the server public key to the console.
+// On failure, the ERR trap emits failure markers to the console so the client
+// can abort early and clean up instead of waiting for the readiness timeout.
 // clientPublicKey must have passed provider.ValidateWireGuardPublicKey.
 func generateUserData(clientPublicKey string) string {
 	script := `#!/bin/bash
-set -e
+set -eo pipefail
 
 # Log output for debugging
 exec > >(tee /var/log/wireguard-setup.log) 2>&1
+
+on_error() {
+    local exit_code=$?
+    local line_no=$1
+    echo "WIREGUARD_ERROR=Setup failed at line $line_no (exit code $exit_code)"
+    echo "WIREGUARD_FAILED=true"
+    exit "$exit_code"
+}
+trap 'on_error $LINENO' ERR
+
 echo "Starting WireGuard setup..."
 
 # Install WireGuard
@@ -190,12 +209,14 @@ func (p *Provider) launchInstance(ctx context.Context, instanceType, clientPubli
 	if err != nil {
 		return err
 	}
+	log.Printf("[aws] Using Ubuntu 22.04 AMI %s", amiID)
 
 	// Create key pair
 	keyName, err := p.createKeyPair(ctx)
 	if err != nil {
 		return err
 	}
+	log.Printf("[aws] Created key pair %s", keyName)
 
 	// Use default instance type if not specified
 	if instanceType == "" {
@@ -233,6 +254,7 @@ func (p *Provider) launchInstance(ctx context.Context, instanceType, clientPubli
 	}
 
 	p.instanceID = *result.Instances[0].InstanceId
+	log.Printf("[aws] Launched EC2 instance %s (%s)", p.instanceID, instanceType)
 
 	return nil
 }
@@ -292,13 +314,16 @@ func (p *Provider) getInstancePublicIP(ctx context.Context) (string, error) {
 }
 
 // waitForWireGuardReady polls the instance console output to check if WireGuard is ready.
-// This approach avoids the need for SSH access.
+// This approach avoids the need for SSH access. If the user-data script reports
+// a failure (or cloud-init reports scripts_user failed), it aborts immediately
+// instead of waiting for wireGuardReadyTimeout.
 func (p *Provider) waitForWireGuardReady(ctx context.Context) (string, error) {
 	if p.instanceID == "" {
 		return "", fmt.Errorf("no instance ID")
 	}
 
 	deadline := time.Now().Add(wireGuardReadyTimeout)
+	attempt := 0
 
 	for time.Now().Before(deadline) {
 		// Check if context is cancelled
@@ -308,40 +333,104 @@ func (p *Provider) waitForWireGuardReady(ctx context.Context) (string, error) {
 		default:
 		}
 
+		attempt++
 		output, err := p.getConsoleOutput(ctx)
 		if err != nil {
 			// Console output may not be available immediately
-			time.Sleep(wireGuardPollInterval)
+			log.Printf("[aws] Poll %d: console output not available yet (%v)", attempt, err)
+			if err := sleepWithContext(ctx, wireGuardPollInterval); err != nil {
+				return "", err
+			}
 			continue
 		}
 
-		if output.Output == nil {
-			time.Sleep(wireGuardPollInterval)
+		if output.Output == nil || *output.Output == "" {
+			log.Printf("[aws] Poll %d: waiting for instance console output...", attempt)
+			if err := sleepWithContext(ctx, wireGuardPollInterval); err != nil {
+				return "", err
+			}
 			continue
 		}
 
 		// Decode the console output (it's base64 encoded)
 		decoded, err := base64.StdEncoding.DecodeString(*output.Output)
 		if err != nil {
-			time.Sleep(wireGuardPollInterval)
+			log.Printf("[aws] Poll %d: failed to decode console output (%v)", attempt, err)
+			if err := sleepWithContext(ctx, wireGuardPollInterval); err != nil {
+				return "", err
+			}
 			continue
 		}
 
 		consoleOutput := string(decoded)
-
-		// Check if WireGuard is ready
-		if strings.Contains(consoleOutput, "WIREGUARD_READY=true") {
-			// Extract the public key
-			pubKey := extractWireGuardPubKey(consoleOutput)
-			if pubKey != "" {
-				return pubKey, nil
-			}
+		pubKey, ready, parseErr := parseWireGuardConsoleOutput(consoleOutput)
+		if parseErr != nil {
+			log.Printf("[aws] Poll %d: user-data failure detected: %v", attempt, parseErr)
+			return "", parseErr
+		}
+		if ready {
+			log.Printf("[aws] Poll %d: WireGuard is ready", attempt)
+			return pubKey, nil
 		}
 
-		time.Sleep(wireGuardPollInterval)
+		log.Printf("[aws] Poll %d: WireGuard setup still in progress (%d bytes of console output)", attempt, len(consoleOutput))
+		if err := sleepWithContext(ctx, wireGuardPollInterval); err != nil {
+			return "", err
+		}
 	}
 
 	return "", fmt.Errorf("timeout waiting for WireGuard to be ready")
+}
+
+// sleepWithContext waits for d or until ctx is cancelled.
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// parseWireGuardConsoleOutput inspects EC2 instance console output for
+// WireGuard readiness or user-data failure markers.
+func parseWireGuardConsoleOutput(consoleOutput string) (pubKey string, ready bool, err error) {
+	if strings.Contains(consoleOutput, wireGuardReadyMarker) {
+		pubKey = extractWireGuardPubKey(consoleOutput)
+		if pubKey != "" {
+			return pubKey, true, nil
+		}
+	}
+
+	if strings.Contains(consoleOutput, wireGuardFailedMarker) {
+		if detail := extractWireGuardError(consoleOutput); detail != "" {
+			return "", false, fmt.Errorf("instance user-data setup failed: %s", detail)
+		}
+		return "", false, fmt.Errorf("instance user-data setup failed")
+	}
+
+	if strings.Contains(consoleOutput, cloudInitFailedMarker) {
+		return "", false, fmt.Errorf("instance user-data script failed in cloud-init")
+	}
+
+	return "", false, nil
+}
+
+// extractWireGuardError extracts the error message emitted after WIREGUARD_ERROR=
+// in the instance console output.
+func extractWireGuardError(output string) string {
+	for _, line := range strings.Split(output, "\n") {
+		if idx := strings.Index(line, wireGuardErrorPrefix); idx >= 0 {
+			msg := strings.TrimSpace(line[idx+len(wireGuardErrorPrefix):])
+			if msg != "" {
+				return msg
+			}
+		}
+	}
+	return ""
 }
 
 // getConsoleOutput fetches the instance console output. It first asks for the

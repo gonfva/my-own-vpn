@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/gonfva/my-own-vpn/internal/provider"
@@ -26,6 +27,9 @@ func TestGenerateUserData(t *testing.T) {
 		"systemctl start wg-quick@wg0",
 		"WIREGUARD_READY=true",
 		"WIREGUARD_PUBKEY=",
+		"WIREGUARD_FAILED=true",
+		"WIREGUARD_ERROR=",
+		"trap 'on_error $LINENO' ERR",
 	}
 
 	for _, expected := range expectedContent {
@@ -370,7 +374,7 @@ func TestGetLatestUbuntuAMI(t *testing.T) {
 func TestGenerateUserDataMarkersReachConsole(t *testing.T) {
 	userData := generateUserData(testClientPublicKey)
 
-	for _, marker := range []string{"WIREGUARD_PUBKEY=", "WIREGUARD_READY=true"} {
+	for _, marker := range []string{"WIREGUARD_PUBKEY=", "WIREGUARD_READY=true", "WIREGUARD_FAILED=true", "WIREGUARD_ERROR="} {
 		found := false
 		for _, line := range strings.Split(userData, "\n") {
 			if !strings.HasPrefix(strings.TrimSpace(line), "echo") || !strings.Contains(line, marker) {
@@ -397,5 +401,119 @@ func TestInstanceMetadataOptionsRequireIMDSv2(t *testing.T) {
 	}
 	if opts.HttpPutResponseHopLimit == nil || *opts.HttpPutResponseHopLimit != 1 {
 		t.Errorf("HttpPutResponseHopLimit = %v, want 1", opts.HttpPutResponseHopLimit)
+	}
+}
+
+func TestParseWireGuardConsoleOutput(t *testing.T) {
+	validKey := "abcdefghijklmnopqrstuvwxyz1234567890ABCDEF12"
+
+	tests := []struct {
+		name        string
+		output      string
+		wantKey     string
+		wantReady   bool
+		wantErrText string
+	}{
+		{
+			name:      "ready with valid public key",
+			output:    "[ 45.0] cloud-init[1173]: WIREGUARD_PUBKEY=" + validKey + "\n[ 45.1] cloud-init[1173]: WIREGUARD_READY=true\n",
+			wantKey:   validKey,
+			wantReady: true,
+		},
+		{
+			name:      "ready marker without valid public key keeps polling",
+			output:    "WIREGUARD_READY=true\n",
+			wantReady: false,
+		},
+		{
+			name:        "explicit failure marker with error detail",
+			output:      "[ 33.4] cloud-init[1173]: WIREGUARD_ERROR=Setup failed at line 18 (exit code 100)\n[ 33.5] cloud-init[1173]: WIREGUARD_FAILED=true\n",
+			wantErrText: "Setup failed at line 18 (exit code 100)",
+		},
+		{
+			name:        "explicit failure marker without detail",
+			output:      "WIREGUARD_FAILED=true\n",
+			wantErrText: "instance user-data setup failed",
+		},
+		{
+			name: "cloud-init scripts_user failure fallback",
+			output: `[   33.425467] cloud-init[1173]: E: Some index files failed to download. They have been ignored, or old ones used instead.
+[   33.425723] cloud-init[1173]: 2026-12-16 18:06:00,585 - cc_scripts_user.py[WARNING]: Failed to run module scripts_user (scripts in /var/lib/cloud/instance/scripts)
+[   33.425899] cloud-init[1173]: 2026-12-16 18:06:00,586 - log_util.py[WARNING]: Running module scripts_user (<module 'cloudinit.config.cc_scripts_user' from '/usr/lib/python3/dist-packages/cloudinit/config/cc_scripts_user.py'>) failed`,
+			wantErrText: "cloud-init",
+		},
+		{
+			name:      "still booting",
+			output:    "[ 10.0] cloud-init[1173]: Starting WireGuard setup...\n",
+			wantReady: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			key, ready, err := parseWireGuardConsoleOutput(tc.output)
+			if tc.wantErrText != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tc.wantErrText)
+				}
+				if !strings.Contains(err.Error(), tc.wantErrText) {
+					t.Errorf("error = %q, want substring %q", err.Error(), tc.wantErrText)
+				}
+				if ready {
+					t.Error("expected ready=false on error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if ready != tc.wantReady {
+				t.Errorf("ready = %v, want %v", ready, tc.wantReady)
+			}
+			if key != tc.wantKey {
+				t.Errorf("key = %q, want %q", key, tc.wantKey)
+			}
+		})
+	}
+}
+
+func TestExtractWireGuardError(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		want   string
+	}{
+		{
+			name:   "with cloud-init prefix",
+			output: "[ 33.4] cloud-init[1173]: WIREGUARD_ERROR=Setup failed at line 18 (exit code 100)\n",
+			want:   "Setup failed at line 18 (exit code 100)",
+		},
+		{
+			name:   "plain line",
+			output: "WIREGUARD_ERROR=apt-get update failed",
+			want:   "apt-get update failed",
+		},
+		{
+			name:   "missing marker",
+			output: "no error marker here",
+			want:   "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := extractWireGuardError(tc.output); got != tc.want {
+				t.Errorf("extractWireGuardError() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSleepWithContextCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := sleepWithContext(ctx, time.Minute); err == nil {
+		t.Fatal("expected context cancellation error, got nil")
 	}
 }

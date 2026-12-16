@@ -186,16 +186,18 @@ func TestAWSRegions(t *testing.T) {
 		t.Error("AWSRegions should not be empty")
 	}
 
-	// Check that us-east-1 is included
-	found := false
-	for _, region := range AWSRegions {
-		if region == "us-east-1" {
-			found = true
-			break
+	// Check that expected regions are included
+	for _, want := range []string{"us-east-1", "eu-south-2"} {
+		found := false
+		for _, region := range AWSRegions {
+			if region == want {
+				found = true
+				break
+			}
 		}
-	}
-	if !found {
-		t.Error("AWSRegions should include us-east-1")
+		if !found {
+			t.Errorf("AWSRegions should include %s", want)
+		}
 	}
 }
 

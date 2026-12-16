@@ -30,6 +30,7 @@ var AWSRegions = []string{
 	"eu-west-2",
 	"eu-west-3",
 	"eu-central-1",
+	"eu-south-2",
 	"ap-northeast-1",
 	"ap-northeast-2",
 	"ap-southeast-1",
