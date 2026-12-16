@@ -11,6 +11,7 @@ import (
 	"github.com/gonfva/my-own-vpn/internal/app"
 	"github.com/gonfva/my-own-vpn/internal/config"
 	"github.com/gonfva/my-own-vpn/internal/credentials"
+	"github.com/gonfva/my-own-vpn/internal/elevate"
 	"github.com/gonfva/my-own-vpn/internal/provider"
 	"github.com/gonfva/my-own-vpn/internal/provider/aws"
 	"github.com/gonfva/my-own-vpn/internal/provider/hetzner"
@@ -32,6 +33,15 @@ var (
 
 func main() {
 	fmt.Printf("My Own VPN v%s\n", Version)
+
+	// On Windows, WireGuard tunnels can only be installed by an elevated
+	// process: relaunch through UAC if needed and let the elevated copy run.
+	if exit, err := elevate.Ensure(); exit {
+		if err != nil {
+			fmt.Printf("Cannot run without administrator rights: %v\n", err)
+		}
+		return
+	}
 
 	// Load configuration
 	var err error

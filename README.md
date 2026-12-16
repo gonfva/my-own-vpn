@@ -134,6 +134,11 @@ Notes:
 
 (Linux support may be added in future versions)
 
+On Windows the app needs administrator rights, because only an elevated process
+can install the WireGuard tunnel service. It asks for them through a UAC prompt
+when it starts. Credentials and settings are stored for the account that
+approves the prompt.
+
 ## Technology Stack
 
 - **Language**: Go
