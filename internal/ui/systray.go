@@ -82,8 +82,10 @@ func (t *TrayApp) Setup() {
 
 	// Check if the app supports desktop features (system tray)
 	if desk, ok := t.fyneApp.(desktop.App); ok {
-		// Set the system tray icon
-		desk.SetSystemTrayIcon(IconDisconnectedResource())
+		// Set the app icon before registering the system tray menu. Fyne's
+		// runSystray onReady callback applies fyne.CurrentApp().Icon() once
+		// the native tray is ready, avoiding premature SetIcon errors.
+		t.fyneApp.SetIcon(IconDisconnectedResource())
 
 		// Create menu items
 		t.mStatus = fyne.NewMenuItem("Status: Disconnected", nil)
