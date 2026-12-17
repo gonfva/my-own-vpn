@@ -28,7 +28,7 @@ When disconnecting:
 WireGuard must be installed locally before connecting:
 
 - **Windows**: Install [WireGuard for Windows](https://www.wireguard.com/install/).
-- **macOS**: Install `wireguard-tools` via Homebrew (`brew install wireguard-tools`). The Mac App Store WireGuard app alone does not include `wg-quick`.
+- **macOS**: Install `wireguard-tools` via Homebrew (`brew install wireguard-tools`) or MacPorts (`sudo port install wireguard-tools`). The Mac App Store WireGuard app alone does not include `wg-quick`.
 
 ## AWS Permissions
 

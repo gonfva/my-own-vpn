@@ -18,14 +18,17 @@ const (
 	tunnelNameDarwin = "my-own-vpn"
 	wgQuickCmd       = "wg-quick"
 	wgCmd            = "wg"
-	darwinPathEnv    = "/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin:/usr/bin:/bin"
+	darwinPathEnv    = "/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/opt/local/sbin:/usr/sbin:/sbin:/usr/bin:/bin"
 )
 
-// homebrewBinDirs lists standard Homebrew binary locations that are missing
-// from PATH when a macOS .app bundle is launched from Finder.
-var homebrewBinDirs = []string{
-	"/opt/homebrew/bin", // Apple Silicon
-	"/usr/local/bin",    // Intel
+// darwinBinDirs lists standard package manager binary locations (Homebrew and
+// MacPorts) that are missing from PATH when a macOS .app bundle is launched
+// from Finder.
+var darwinBinDirs = []string{
+	"/opt/homebrew/bin", // Homebrew (Apple Silicon)
+	"/usr/local/bin",    // Homebrew (Intel)
+	"/opt/local/bin",    // MacPorts
+	"/opt/local/sbin",   // MacPorts
 }
 
 // darwinClient implements the Client interface for macOS using wg-quick.
@@ -53,18 +56,18 @@ func darwinConfigPath() (string, error) {
 }
 
 // findDarwinTool locates a WireGuard CLI binary (wg-quick or wg) in PATH or
-// standard Homebrew locations.
+// standard Homebrew/MacPorts locations.
 func findDarwinTool(name string) (string, error) {
 	if p, err := exec.LookPath(name); err == nil {
 		return p, nil
 	}
-	for _, dir := range homebrewBinDirs {
+	for _, dir := range darwinBinDirs {
 		candidate := filepath.Join(dir, name)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("%s not found: install with 'brew install wireguard-tools'", name)
+	return "", fmt.Errorf("%s not found: install wireguard-tools via Homebrew ('brew install wireguard-tools') or MacPorts ('sudo port install wireguard-tools')", name)
 }
 
 // shellQuote wraps s in POSIX single quotes, escaping embedded single quotes.
@@ -80,7 +83,7 @@ func appleScriptEscape(s string) string {
 }
 
 // buildWgQuickShellCmd builds the shell command line for running wg-quick with
-// Homebrew directories in PATH (so wg-quick can find wg and wireguard-go).
+// Homebrew and MacPorts directories in PATH (so wg-quick can find wg and wireguard-go).
 func buildWgQuickShellCmd(wgQuickPath, action, configPath string) string {
 	return fmt.Sprintf("PATH=%s %s %s %s",
 		shellQuote(darwinPathEnv),
