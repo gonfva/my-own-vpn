@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -434,10 +435,14 @@ func (c *Controller) doConnect(ctx context.Context) {
 
 // doDisconnect performs the disconnection process
 func (c *Controller) doDisconnect(ctx context.Context) {
+	var disconnectErrs []string
+
 	// Step 1: Disconnect WireGuard (log errors but continue)
 	if c.wgClient != nil {
+		log.Printf("[controller] Disconnecting WireGuard tunnel...")
 		if err := c.wgClient.Disconnect(ctx); err != nil {
 			log.Printf("Warning: failed to disconnect WireGuard: %v", err)
+			disconnectErrs = append(disconnectErrs, fmt.Sprintf("disconnect WireGuard: %v", err))
 		}
 	}
 
@@ -453,8 +458,10 @@ func (c *Controller) doDisconnect(ctx context.Context) {
 
 	// Step 3: Deprovision infrastructure (log errors but continue)
 	if activeProvider != nil {
+		log.Printf("[controller] Deprovisioning cloud infrastructure...")
 		if err := activeProvider.Deprovision(ctx); err != nil {
 			log.Printf("Warning: failed to deprovision infrastructure: %v", err)
+			disconnectErrs = append(disconnectErrs, fmt.Sprintf("deprovision infrastructure: %v", err))
 		}
 	}
 
@@ -463,7 +470,15 @@ func (c *Controller) doDisconnect(ctx context.Context) {
 	c.activeProvider = nil
 	c.serverInfo = nil
 	c.clientKeyPair = nil
+	onErr := c.onError
 	c.mu.Unlock()
+
+	// Report disconnect errors before transitioning to Disconnected so UI
+	// listeners (e.g. the progress panel) keep the failure visible instead of
+	// treating the teardown as a clean disconnect.
+	if len(disconnectErrs) > 0 && onErr != nil {
+		onErr(fmt.Errorf("disconnect completed with errors: %s", strings.Join(disconnectErrs, "; ")))
+	}
 
 	// Step 5: Transition to Disconnected
 	c.mu.Lock()
@@ -517,6 +532,7 @@ func (c *Controller) cleanup(_ context.Context) {
 	if c.wgClient != nil {
 		status := c.wgClient.Status()
 		if status.Connected {
+			log.Printf("[controller] Cleaning up WireGuard tunnel...")
 			if err := c.wgClient.Disconnect(cleanupCtx); err != nil {
 				log.Printf("Warning: failed to disconnect WireGuard during cleanup: %v", err)
 			}
@@ -529,6 +545,7 @@ func (c *Controller) cleanup(_ context.Context) {
 	c.mu.Unlock()
 
 	if activeProvider != nil {
+		log.Printf("[controller] Cleaning up cloud resources...")
 		if err := activeProvider.Deprovision(cleanupCtx); err != nil {
 			log.Printf("Warning: failed to deprovision during cleanup: %v", err)
 		}

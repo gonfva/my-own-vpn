@@ -224,19 +224,24 @@ func (p *Provider) Deprovision(ctx context.Context) error {
 		return ErrNotProvisioned
 	}
 
+	log.Printf("[aws] Starting deprovisioning...")
+
 	var errs []error
 
 	// Step 1: Terminate EC2 instance (must be done before networking cleanup)
+	log.Printf("[aws] Step 1/3: Terminating EC2 instance...")
 	if err := p.terminateInstance(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("terminate instance: %w", err))
 	}
 
 	// Step 2: Delete key pair
+	log.Printf("[aws] Step 2/3: Deleting key pair...")
 	if err := p.deleteKeyPair(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("delete key pair: %w", err))
 	}
 
 	// Step 3: Delete networking resources
+	log.Printf("[aws] Step 3/3: Cleaning up networking infrastructure...")
 	if err := p.deleteNetworking(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("delete networking: %w", err))
 	}
@@ -255,6 +260,7 @@ func (p *Provider) Deprovision(ctx context.Context) error {
 		return fmt.Errorf("failed to deprovision: %v", errs)
 	}
 
+	log.Printf("[aws] Deprovisioning complete")
 	return nil
 }
 

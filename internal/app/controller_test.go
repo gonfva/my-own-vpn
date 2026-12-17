@@ -747,6 +747,14 @@ func TestDisconnect_DeprovisionFails(t *testing.T) {
 		}
 	})
 
+	var reportedErr error
+	var errMu sync.Mutex
+	c.SetOnError(func(err error) {
+		errMu.Lock()
+		reportedErr = err
+		errMu.Unlock()
+	})
+
 	ctx := context.Background()
 	_ = c.Disconnect(ctx)
 
@@ -759,6 +767,13 @@ func TestDisconnect_DeprovisionFails(t *testing.T) {
 
 	if c.State() != StateDisconnected {
 		t.Errorf("expected Disconnected state, got %v", c.State())
+	}
+
+	errMu.Lock()
+	gotErr := reportedErr
+	errMu.Unlock()
+	if gotErr == nil {
+		t.Error("expected onError callback to be called when deprovision fails during disconnect")
 	}
 }
 
