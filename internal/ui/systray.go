@@ -122,16 +122,14 @@ func (t *TrayApp) Setup() {
 		t.mCost.Disabled = true
 
 		Console.ProtectConsole()
-		consoleLabel := "Show Console"
-		if Console.IsConsoleVisible() {
-			consoleLabel = "Hide Console"
-		}
-		t.mConsole = fyne.NewMenuItem(consoleLabel, func() {
-			t.toggleConsole()
-		})
-		// Console toggle is only available on Windows
-		if !IsWindows() {
-			t.mConsole.Disabled = true
+		if IsWindows() {
+			consoleLabel := "Show Console"
+			if Console.IsConsoleVisible() {
+				consoleLabel = "Hide Console"
+			}
+			t.mConsole = fyne.NewMenuItem(consoleLabel, func() {
+				t.toggleConsole()
+			})
 		}
 
 		quitItem := fyne.NewMenuItem("Quit", func() {
@@ -148,8 +146,8 @@ func (t *TrayApp) Setup() {
 			}
 		})
 
-		// Build the menu
-		t.menu = fyne.NewMenu("My Own VPN",
+		// Build the menu (Console toggle is Windows-only)
+		items := []*fyne.MenuItem{
 			t.mStatus,
 			fyne.NewMenuItemSeparator(),
 			t.mConnect,
@@ -157,10 +155,15 @@ func (t *TrayApp) Setup() {
 			t.mSettings,
 			fyne.NewMenuItemSeparator(),
 			t.mCost,
-			t.mConsole,
+		}
+		if t.mConsole != nil {
+			items = append(items, t.mConsole)
+		}
+		items = append(items,
 			fyne.NewMenuItemSeparator(),
 			quitItem,
 		)
+		t.menu = fyne.NewMenu("My Own VPN", items...)
 
 		// Set initial visibility
 		t.mDisconnect.Disabled = true
