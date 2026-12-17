@@ -134,12 +134,14 @@ Notes:
   Management Configuration** in Systems Manager for each region you use. The
   app does not create IAM roles for its instances.
 
-## Target Platforms
+## Platform & Provider Support
 
-- Windows
-- macOS
-
-(Linux support may be added in future versions)
+| Platform | AWS | Hetzner |
+| --- | --- | --- |
+| Windows (amd64) | Tested | Not tested |
+| macOS (Intel / amd64) | Tested | Not tested |
+| macOS (Apple Silicon / arm64) | Not tested | Not tested |
+| Linux | Not implemented | Not implemented |
 
 On Windows the app needs administrator rights, because only an elevated process
 can install the WireGuard tunnel service. It asks for them through a UAC prompt
