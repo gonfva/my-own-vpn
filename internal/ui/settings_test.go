@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2/test"
+	"github.com/gonfva/my-own-vpn/internal/credentials"
 )
 
 // runWithTimeout fails the test if fn does not return in time. Settings code
@@ -159,5 +160,107 @@ func TestSettingsWindow_StoredSecretsAreNotShownAndAreDroppedAfterSave(t *testin
 	}
 	if got := s.GetConfig(); got.AWSSecretKey != "" || got.HetznerToken != "" {
 		t.Error("secrets must not be kept in the settings window after save")
+	}
+}
+
+func TestSettingsWindow_DisplaysAWSRegionWithNameAndSavesRawID(t *testing.T) {
+	cfg := DefaultSettingsConfig()
+	cfg.Region = "eu-west-1"
+	s := newTestSettingsWindow(t, cfg)
+
+	var saved *SettingsConfig
+	s.SetOnSave(func(c SettingsConfig) { saved = &c })
+
+	runWithTimeout(t, "show", s.showOnMain)
+
+	wantDisplay := "eu-west-1 (Europe (Ireland))"
+	if got := s.regionSelect.Selected; got != wantDisplay {
+		t.Errorf("region display = %q, want %q", got, wantDisplay)
+	}
+
+	s.regionSelect.SetSelected(FormatAWSRegion("us-east-1"))
+	s.awsAccessKeyEntry.SetText("AKIAEXAMPLE")
+	s.awsSecretKeyEntry.SetText("secret")
+	runWithTimeout(t, "save", s.onSaveClicked)
+
+	if saved == nil {
+		t.Fatal("expected onSave callback to be called")
+	}
+	if saved.Region != "us-east-1" {
+		t.Errorf("saved region = %q, want raw ID us-east-1", saved.Region)
+	}
+}
+
+func TestSettingsWindow_LoadAWSProfilePopulatesFieldsAndRegion(t *testing.T) {
+	s := newTestSettingsWindow(t, DefaultSettingsConfig())
+	s.SetAWSProfiles([]credentials.AWSProfile{
+		{
+			Name:            "default",
+			AccessKeyID:     "AKIADEFAULT",
+			SecretAccessKey: "defaultsecret",
+			Region:          "eu-north-1",
+		},
+		{
+			Name:            "noregion",
+			AccessKeyID:     "AKIANOREGION",
+			SecretAccessKey: "noregionsecret",
+		},
+	})
+
+	var saved *SettingsConfig
+	s.SetOnSave(func(c SettingsConfig) { saved = &c })
+
+	runWithTimeout(t, "show", s.showOnMain)
+
+	if s.awsProfileSelect.Disabled() {
+		t.Fatal("expected AWS profile selector to be enabled when profiles are available")
+	}
+	if !s.awsProfileLoadBtn.Disabled() {
+		t.Fatal("expected Load button to be disabled before a profile is selected")
+	}
+
+	runWithTimeout(t, "select profile", func() {
+		s.awsProfileSelect.SetSelected("default")
+	})
+	if s.awsProfileLoadBtn.Disabled() {
+		t.Fatal("expected Load button to be enabled after selecting a profile")
+	}
+
+	runWithTimeout(t, "load profile", s.onLoadAWSProfileClicked)
+
+	if got := s.awsAccessKeyEntry.Text; got != "AKIADEFAULT" {
+		t.Errorf("access key = %q, want AKIADEFAULT", got)
+	}
+	if got := s.awsSecretKeyEntry.Text; got != "defaultsecret" {
+		t.Errorf("secret key = %q, want defaultsecret", got)
+	}
+	if got := s.regionSelect.Selected; got != "eu-north-1 (Europe (Stockholm))" {
+		t.Errorf("region display = %q, want eu-north-1 (Europe (Stockholm))", got)
+	}
+
+	runWithTimeout(t, "save", s.onSaveClicked)
+	if saved == nil {
+		t.Fatal("expected onSave callback to be called")
+	}
+	if saved.Region != "eu-north-1" {
+		t.Errorf("saved region = %q, want raw ID eu-north-1", saved.Region)
+	}
+	if saved.AWSAccessKey != "AKIADEFAULT" || saved.AWSSecretKey != "defaultsecret" {
+		t.Errorf("unexpected saved credentials: accessKey=%q", saved.AWSAccessKey)
+	}
+	if got := s.GetConfig(); got.AWSSecretKey != "" {
+		t.Error("expected secret key to be scrubbed from settings window after save")
+	}
+}
+
+func TestSettingsWindow_NoAWSProfilesDisablesPicker(t *testing.T) {
+	s := newTestSettingsWindow(t, DefaultSettingsConfig())
+	runWithTimeout(t, "show", s.showOnMain)
+
+	if !s.awsProfileSelect.Disabled() {
+		t.Error("expected AWS profile selector to be disabled when no profiles exist")
+	}
+	if !s.awsProfileLoadBtn.Disabled() {
+		t.Error("expected Load button to be disabled when no profiles exist")
 	}
 }

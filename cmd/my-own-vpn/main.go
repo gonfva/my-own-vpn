@@ -150,6 +150,12 @@ func onSettings() {
 	cfg := configToSettingsConfig(appConfig)
 	appConfigMu.Unlock()
 
+	profiles, err := credentials.LoadAWSProfiles()
+	if err != nil {
+		fmt.Printf("Failed to load AWS profiles from ~/.aws/config: %v\n", err)
+	}
+	settingsWindow.SetAWSProfiles(profiles)
+
 	settingsWindow.LoadConfig(withStoredCredentials(ctx, credsMgr, cfg))
 	settingsWindow.Show()
 }

@@ -412,3 +412,55 @@ func TestKeepsStoredSecrets(t *testing.T) {
 		t.Error("expected blank token to keep stored token")
 	}
 }
+
+func TestFormatAWSRegionAndParseRegionID(t *testing.T) {
+	tests := []struct {
+		raw       string
+		formatted string
+	}{
+		{"us-east-1", "us-east-1 (US East (N. Virginia))"},
+		{"eu-west-1", "eu-west-1 (Europe (Ireland))"},
+		{"eu-south-2", "eu-south-2 (Europe (Spain))"},
+		{"ap-northeast-1", "ap-northeast-1 (Asia Pacific (Tokyo))"},
+		{"sa-east-1", "sa-east-1 (South America (São Paulo))"},
+		{"unknown-region-1", "unknown-region-1"},
+		{"", ""},
+	}
+
+	for _, tt := range tests {
+		if got := FormatAWSRegion(tt.raw); got != tt.formatted {
+			t.Errorf("FormatAWSRegion(%q) = %q, want %q", tt.raw, got, tt.formatted)
+		}
+		if got := ParseRegionID(tt.formatted); got != tt.raw {
+			t.Errorf("ParseRegionID(%q) = %q, want %q", tt.formatted, got, tt.raw)
+		}
+		if got := ParseRegionID(tt.raw); got != tt.raw {
+			t.Errorf("ParseRegionID(%q) = %q, want %q", tt.raw, got, tt.raw)
+		}
+	}
+
+	if got := ParseRegionID("  eu-west-1 (Europe (Ireland))  "); got != "eu-west-1" {
+		t.Errorf("ParseRegionID with whitespace = %q, want eu-west-1", got)
+	}
+	if got := FormatRegionOption(ProviderHetzner, "nbg1"); got != "nbg1" {
+		t.Errorf("FormatRegionOption(Hetzner, nbg1) = %q, want nbg1", got)
+	}
+	if got := FormatRegionOption(ProviderAWS, "us-east-1"); got != "us-east-1 (US East (N. Virginia))" {
+		t.Errorf("FormatRegionOption(AWS, us-east-1) = %q", got)
+	}
+}
+
+func TestAWSRegionOptions(t *testing.T) {
+	opts := AWSRegionOptions()
+	if len(opts) != len(AWSRegions) {
+		t.Fatalf("len(AWSRegionOptions()) = %d, want %d", len(opts), len(AWSRegions))
+	}
+	for i, id := range AWSRegions {
+		if got := ParseRegionID(opts[i]); got != id {
+			t.Errorf("ParseRegionID(%q) = %q, want %q", opts[i], got, id)
+		}
+		if opts[i] == id {
+			t.Errorf("expected formatted label with name in parentheses for %q, got %q", id, opts[i])
+		}
+	}
+}

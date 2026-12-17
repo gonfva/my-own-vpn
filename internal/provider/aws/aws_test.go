@@ -224,9 +224,32 @@ func TestRegionDisplayName(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.regionID, func(t *testing.T) {
-			name := regionDisplayName(tc.regionID)
+			name := RegionDisplayName(tc.regionID)
 			if name != tc.expected {
 				t.Errorf("expected %s, got %s", tc.expected, name)
+			}
+		})
+	}
+}
+
+func TestFormatRegion(t *testing.T) {
+	tests := []struct {
+		regionID string
+		expected string
+	}{
+		{"us-east-1", "us-east-1 (US East (N. Virginia))"},
+		{"eu-west-1", "eu-west-1 (Europe (Ireland))"},
+		{"eu-south-2", "eu-south-2 (Europe (Spain))"},
+		{"ap-northeast-1", "ap-northeast-1 (Asia Pacific (Tokyo))"},
+		{"unknown-region", "unknown-region"},
+		{"", ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.regionID, func(t *testing.T) {
+			got := FormatRegion(tc.regionID)
+			if got != tc.expected {
+				t.Errorf("FormatRegion(%q) = %q, want %q", tc.regionID, got, tc.expected)
 			}
 		})
 	}
