@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"fyne.io/fyne/v2"
+	"github.com/gonfva/my-own-vpn/internal/credentials"
 )
 
 // SettingsWindow manages the settings window UI (stub for non-CGO builds)
@@ -13,6 +14,7 @@ type SettingsWindow struct {
 	mu            sync.Mutex
 	visible       bool
 	currentConfig SettingsConfig
+	awsProfiles   []credentials.AWSProfile
 	onSave        func(config SettingsConfig)
 	onStarted     func(fyne.App)
 }
@@ -68,6 +70,13 @@ func (s *SettingsWindow) LoadConfig(config SettingsConfig) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.currentConfig = config
+}
+
+// SetAWSProfiles updates the AWS profiles available to import in the settings window
+func (s *SettingsWindow) SetAWSProfiles(profiles []credentials.AWSProfile) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.awsProfiles = append([]credentials.AWSProfile(nil), profiles...)
 }
 
 // GetConfig returns the current configuration

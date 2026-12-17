@@ -1,6 +1,10 @@
 package ui
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/gonfva/my-own-vpn/internal/provider/aws"
+)
 
 // Provider constants
 const (
@@ -36,6 +40,41 @@ var AWSRegions = []string{
 	"ap-southeast-1",
 	"ap-southeast-2",
 	"sa-east-1",
+}
+
+// FormatAWSRegion formats an AWS region ID with its human-readable name in
+// parentheses, e.g. "us-east-1 (US East (N. Virginia))".
+func FormatAWSRegion(regionID string) string {
+	return aws.FormatRegion(regionID)
+}
+
+// AWSRegionOptions returns display labels for all AWSRegions in the format
+// "<region-id> (<Human Readable Name>)".
+func AWSRegionOptions() []string {
+	opts := make([]string, len(AWSRegions))
+	for i, id := range AWSRegions {
+		opts[i] = FormatAWSRegion(id)
+	}
+	return opts
+}
+
+// FormatRegionOption formats a region ID for display in the Settings dropdown
+// according to the selected provider.
+func FormatRegionOption(provider, regionID string) string {
+	if NormalizeProvider(provider) == ProviderAWS {
+		return FormatAWSRegion(regionID)
+	}
+	return regionID
+}
+
+// ParseRegionID extracts the raw region ID from a formatted region option such
+// as "us-east-1 (US East (N. Virginia))". Raw region IDs are returned unchanged.
+func ParseRegionID(option string) string {
+	trimmed := strings.TrimSpace(option)
+	if idx := strings.Index(trimmed, " ("); idx > 0 {
+		return strings.TrimSpace(trimmed[:idx])
+	}
+	return trimmed
 }
 
 // HetznerRegions contains available Hetzner regions for VPN deployment

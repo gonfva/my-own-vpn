@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
+	"github.com/gonfva/my-own-vpn/internal/credentials"
 )
 
 // Placeholders for the secret fields. Stored secrets are never put back into
@@ -44,6 +45,8 @@ type SettingsWindow struct {
 	instanceTypeSelect *widget.Select
 
 	// AWS credential fields
+	awsProfileSelect  *widget.Select
+	awsProfileLoadBtn *widget.Button
 	awsAccessKeyEntry *widget.Entry
 	awsSecretKeyEntry *widget.Entry
 	awsContainer      *fyne.Container
@@ -56,8 +59,9 @@ type SettingsWindow struct {
 	idleTimeoutCheck *widget.Check
 	idleTimeoutEntry *widget.Entry
 
-	// Current config
+	// Current config and available AWS profiles (guarded by mu)
 	currentConfig SettingsConfig
+	awsProfiles   []credentials.AWSProfile
 }
 
 // NewSettingsWindow creates a new SettingsWindow instance
@@ -120,6 +124,7 @@ func (s *SettingsWindow) showOnMain() {
 	s.mu.Lock()
 	fyneApp := s.fyneApp
 	cfg := s.currentConfig
+	profiles := append([]credentials.AWSProfile(nil), s.awsProfiles...)
 	w := s.window
 	s.mu.Unlock()
 
@@ -135,6 +140,7 @@ func (s *SettingsWindow) showOnMain() {
 		s.mu.Unlock()
 	}
 
+	s.refreshAWSProfilesUI(profiles)
 	s.loadConfigToForm(cfg)
 	w.Show()
 	w.RequestFocus()
@@ -181,6 +187,20 @@ func (s *SettingsWindow) LoadConfig(config SettingsConfig) {
 	}
 }
 
+// SetAWSProfiles updates the AWS profiles available to import in the settings
+// window. Safe to call from any goroutine.
+func (s *SettingsWindow) SetAWSProfiles(profiles []credentials.AWSProfile) {
+	copied := append([]credentials.AWSProfile(nil), profiles...)
+	s.mu.Lock()
+	s.awsProfiles = copied
+	w := s.window
+	s.mu.Unlock()
+
+	if w != nil {
+		fyne.Do(func() { s.refreshAWSProfilesUI(copied) })
+	}
+}
+
 // GetConfig returns the current configuration
 func (s *SettingsWindow) GetConfig() SettingsConfig {
 	s.mu.Lock()
@@ -199,7 +219,7 @@ func (s *SettingsWindow) IsVisible() bool {
 // It must run on the Fyne main thread without s.mu held.
 func (s *SettingsWindow) createWindow(fyneApp fyne.App) fyne.Window {
 	w := fyneApp.NewWindow("My Own VPN - Settings")
-	w.Resize(fyne.NewSize(500, 450))
+	w.Resize(fyne.NewSize(540, 500))
 	w.SetFixedSize(true)
 	w.CenterOnScreen()
 
@@ -242,7 +262,7 @@ func (s *SettingsWindow) createProviderSection() *fyne.Container {
 	s.providerSelect = widget.NewSelect([]string{ProviderAWS, ProviderHetzner}, nil)
 
 	regionLabel := widget.NewLabel("Region")
-	s.regionSelect = widget.NewSelect(AWSRegions, nil)
+	s.regionSelect = widget.NewSelect(AWSRegionOptions(), nil)
 
 	instanceLabel := widget.NewLabel("Instance Type")
 	s.instanceTypeSelect = widget.NewSelect(AWSInstanceTypes, nil)
@@ -259,18 +279,39 @@ func (s *SettingsWindow) createProviderSection() *fyne.Container {
 
 // createAWSCredentialsSection creates the AWS credentials section
 func (s *SettingsWindow) createAWSCredentialsSection() *fyne.Container {
+	s.awsProfileSelect = widget.NewSelect(nil, func(selected string) {
+		if s.awsProfileLoadBtn == nil {
+			return
+		}
+		if selected != "" {
+			s.awsProfileLoadBtn.Enable()
+		} else {
+			s.awsProfileLoadBtn.Disable()
+		}
+	})
+	s.awsProfileSelect.PlaceHolder = "No profiles in ~/.aws/config"
+	s.awsProfileSelect.Disable()
+
+	s.awsProfileLoadBtn = widget.NewButton("Load", func() {
+		s.onLoadAWSProfileClicked()
+	})
+	s.awsProfileLoadBtn.Disable()
+
 	s.awsAccessKeyEntry = widget.NewEntry()
 	s.awsAccessKeyEntry.SetPlaceHolder("AKIAIOSFODNN7EXAMPLE")
 
 	s.awsSecretKeyEntry = widget.NewPasswordEntry()
 	s.awsSecretKeyEntry.SetPlaceHolder(awsSecretPlaceholder)
 
+	profileLabel := widget.NewLabel("AWS Profile")
+	profileRow := container.NewBorder(nil, nil, nil, s.awsProfileLoadBtn, s.awsProfileSelect)
 	accessKeyLabel := widget.NewLabel("Access Key ID")
 	secretKeyLabel := widget.NewLabel("Secret Access Key")
 
 	s.awsContainer = container.NewVBox(
 		widget.NewLabelWithStyle("AWS Credentials", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		container.New(layout.NewFormLayout(),
+			profileLabel, profileRow,
 			accessKeyLabel, s.awsAccessKeyEntry,
 			secretKeyLabel, s.awsSecretKeyEntry,
 		),
@@ -371,8 +412,8 @@ func (s *SettingsWindow) updateRegionsForProvider(provider string) {
 	var defaultRegion string
 
 	if provider == ProviderAWS {
-		regions = AWSRegions
-		defaultRegion = "us-east-1"
+		regions = AWSRegionOptions()
+		defaultRegion = FormatAWSRegion("us-east-1")
 	} else {
 		regions = HetznerRegions
 		defaultRegion = "nbg1"
@@ -381,6 +422,90 @@ func (s *SettingsWindow) updateRegionsForProvider(provider string) {
 	s.regionSelect.Options = regions
 	s.regionSelect.SetSelected(defaultRegion)
 	s.regionSelect.Refresh()
+}
+
+// selectRegion selects regionID (formatted for display when AWS is active) in
+// regionSelect, adding it to the options list if not already present.
+func (s *SettingsWindow) selectRegion(provider, regionID string) {
+	regionID = ParseRegionID(regionID)
+	if regionID == "" {
+		return
+	}
+	option := FormatRegionOption(provider, regionID)
+	found := false
+	for _, opt := range s.regionSelect.Options {
+		if opt == option {
+			found = true
+			break
+		}
+	}
+	if !found {
+		s.regionSelect.Options = append(s.regionSelect.Options, option)
+	}
+	s.regionSelect.SetSelected(option)
+	s.regionSelect.Refresh()
+}
+
+// refreshAWSProfilesUI updates the AWS profile dropdown options.
+// It must run on the Fyne main thread without s.mu held.
+func (s *SettingsWindow) refreshAWSProfilesUI(profiles []credentials.AWSProfile) {
+	if s.awsProfileSelect == nil || s.awsProfileLoadBtn == nil {
+		return
+	}
+	names := make([]string, len(profiles))
+	for i, p := range profiles {
+		names[i] = p.Name
+	}
+	s.awsProfileSelect.Options = names
+	s.awsProfileSelect.ClearSelected()
+	if len(names) == 0 {
+		s.awsProfileSelect.PlaceHolder = "No profiles in ~/.aws/config"
+		s.awsProfileSelect.Disable()
+		s.awsProfileLoadBtn.Disable()
+	} else {
+		s.awsProfileSelect.PlaceHolder = "Select from ~/.aws/config..."
+		s.awsProfileSelect.Enable()
+		s.awsProfileLoadBtn.Disable()
+	}
+	s.awsProfileSelect.Refresh()
+}
+
+// onLoadAWSProfileClicked populates the AWS credential fields (and region if
+// specified) from the selected ~/.aws/config profile.
+// It must run on the Fyne main thread without s.mu held.
+func (s *SettingsWindow) onLoadAWSProfileClicked() {
+	if s.awsProfileSelect == nil {
+		return
+	}
+	selected := s.awsProfileSelect.Selected
+	if selected == "" {
+		return
+	}
+
+	s.mu.Lock()
+	var matched *credentials.AWSProfile
+	for i := range s.awsProfiles {
+		if s.awsProfiles[i].Name == selected {
+			p := s.awsProfiles[i]
+			matched = &p
+			break
+		}
+	}
+	s.mu.Unlock()
+
+	if matched == nil {
+		return
+	}
+
+	if s.awsAccessKeyEntry != nil {
+		s.awsAccessKeyEntry.SetText(matched.AccessKeyID)
+	}
+	if s.awsSecretKeyEntry != nil {
+		s.awsSecretKeyEntry.SetText(matched.SecretAccessKey)
+	}
+	if matched.Region != "" && s.regionSelect != nil && s.providerSelect != nil && s.providerSelect.Selected == ProviderAWS {
+		s.selectRegion(ProviderAWS, matched.Region)
+	}
 }
 
 // updateInstanceTypesForProvider updates the instance type dropdown for the selected provider
@@ -410,7 +535,7 @@ func (s *SettingsWindow) loadConfigToForm(cfg SettingsConfig) {
 	}
 	if s.regionSelect != nil {
 		s.updateRegionsForProvider(provider)
-		s.regionSelect.SetSelected(cfg.Region)
+		s.selectRegion(provider, cfg.Region)
 	}
 	if s.instanceTypeSelect != nil {
 		s.updateInstanceTypesForProvider(provider)
@@ -464,7 +589,7 @@ func (s *SettingsWindow) collectConfigFromForm() SettingsConfig {
 		StoredAWSAccessKey: storedAWSAccessKey,
 		HetznerTokenStored: hetznerTokenStored,
 		Provider:           s.providerSelect.Selected,
-		Region:             s.regionSelect.Selected,
+		Region:             ParseRegionID(s.regionSelect.Selected),
 		InstanceType:       s.instanceTypeSelect.Selected,
 		AWSAccessKey:       s.awsAccessKeyEntry.Text,
 		AWSSecretKey:       s.awsSecretKeyEntry.Text,

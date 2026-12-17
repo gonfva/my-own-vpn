@@ -99,7 +99,7 @@ func (p *Provider) ListRegions(ctx context.Context) ([]provider.Region, error) {
 		if r.RegionName != nil {
 			regions = append(regions, provider.Region{
 				ID:   *r.RegionName,
-				Name: regionDisplayName(*r.RegionName),
+				Name: RegionDisplayName(*r.RegionName),
 			})
 		}
 	}
@@ -337,8 +337,9 @@ func (p *Provider) EstimateCost(cfg provider.ProvisionConfig) provider.CostEstim
 	}
 }
 
-// regionDisplayName returns a human-readable name for an AWS region.
-func regionDisplayName(regionID string) string {
+// RegionDisplayName returns a human-readable name for an AWS region.
+// If the region ID is not recognized, it returns regionID unchanged.
+func RegionDisplayName(regionID string) string {
 	names := map[string]string{
 		"us-east-1":      "US East (N. Virginia)",
 		"us-east-2":      "US East (Ohio)",
@@ -375,6 +376,20 @@ func regionDisplayName(regionID string) string {
 		return name
 	}
 	return regionID
+}
+
+// FormatRegion formats an AWS region ID with its human-readable name in
+// parentheses, e.g. "us-east-1 (US East (N. Virginia))". Unknown or empty
+// region IDs are returned unchanged.
+func FormatRegion(regionID string) string {
+	if regionID == "" {
+		return ""
+	}
+	name := RegionDisplayName(regionID)
+	if name == regionID {
+		return regionID
+	}
+	return fmt.Sprintf("%s (%s)", regionID, name)
 }
 
 // CleanupOrphaned finds and cleans up any orphaned resources that may have been
