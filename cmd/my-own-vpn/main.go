@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +28,8 @@ var Version = "dev"
 var (
 	tray           *ui.TrayApp
 	settingsWindow *ui.SettingsWindow
+	progressWindow *ui.ProgressWindow
+	progressCtrl   *progressBridge
 	controller     *app.Controller
 	appConfig      *config.Config // guarded by appConfigMu once the UI runs
 	appConfigMu    sync.Mutex
@@ -76,6 +81,12 @@ func main() {
 	controller.SetOnStateChange(onControllerStateChange)
 	controller.SetOnError(onControllerError)
 
+	// Create the progress panel and tee standard log output into it so
+	// controller and cloud provider steps stream live into the UI.
+	progressWindow = ui.NewProgressWindow()
+	progressCtrl = newProgressBridge(progressWindow)
+	log.SetOutput(io.MultiWriter(os.Stderr, ui.NewProgressLogWriter(progressWindow.AppendMessage)))
+
 	// Create the settings window (Fyne app will be created in RunFyneLoop)
 	settingsWindow = ui.NewSettingsWindow()
 
@@ -106,6 +117,7 @@ func main() {
 	// OnStarted), so SetSystemTrayMenu must be called before Run() — otherwise
 	// the macOS menu bar icon is never created.
 	settingsWindow.SetOnStarted(func(fyneApp fyne.App) {
+		progressWindow.SetFyneApp(fyneApp)
 		tray.SetFyneApp(fyneApp)
 		tray.Setup()
 	})
@@ -120,8 +132,14 @@ func main() {
 
 func onConnect() {
 	go func() {
+		if progressCtrl != nil {
+			progressCtrl.StartConnect()
+		}
 		ctx := context.Background()
 		if err := controller.Connect(ctx); err != nil {
+			if progressCtrl != nil {
+				progressCtrl.OnImmediateError(err)
+			}
 			tray.SetError(err.Error())
 		}
 	}()
@@ -129,8 +147,14 @@ func onConnect() {
 
 func onDisconnect() {
 	go func() {
+		if progressCtrl != nil {
+			progressCtrl.StartDisconnect()
+		}
 		ctx := context.Background()
 		if err := controller.Disconnect(ctx); err != nil {
+			if progressCtrl != nil {
+				progressCtrl.OnImmediateError(err)
+			}
 			tray.SetError(err.Error())
 		}
 	}()
@@ -224,6 +248,10 @@ func onQuit() {
 func onControllerStateChange(state app.State, message string) {
 	fmt.Printf("State changed: %s - %s\n", state, message)
 
+	if progressCtrl != nil {
+		progressCtrl.OnStateChange(state, message)
+	}
+
 	switch state {
 	case app.StateDisconnected:
 		tray.UpdateStatus("Disconnected", false)
@@ -244,6 +272,9 @@ func onControllerStateChange(state app.State, message string) {
 
 func onControllerError(err error) {
 	fmt.Printf("Controller error: %v\n", err)
+	if progressCtrl != nil {
+		progressCtrl.OnError(err)
+	}
 }
 
 // configToSettingsConfig converts Config to SettingsConfig (merge with empty credentials)

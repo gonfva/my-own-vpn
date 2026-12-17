@@ -174,19 +174,24 @@ func (p *Provider) Deprovision(ctx context.Context) error {
 		return ErrNotProvisioned
 	}
 
+	log.Printf("[hetzner] Starting deprovisioning...")
+
 	var errs []error
 
 	// Step 1: Delete server (must be done before firewall cleanup)
+	log.Printf("[hetzner] Step 1/3: Deleting server...")
 	if err := p.deleteServer(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("delete server: %w", err))
 	}
 
 	// Step 2: Delete SSH key
+	log.Printf("[hetzner] Step 2/3: Deleting SSH key...")
 	if err := p.deleteSSHKey(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("delete SSH key: %w", err))
 	}
 
 	// Step 3: Delete firewall
+	log.Printf("[hetzner] Step 3/3: Deleting firewall...")
 	if err := p.deleteFirewall(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("delete firewall: %w", err))
 	}
@@ -205,6 +210,7 @@ func (p *Provider) Deprovision(ctx context.Context) error {
 		return fmt.Errorf("failed to deprovision: %v", errs)
 	}
 
+	log.Printf("[hetzner] Deprovisioning complete")
 	return nil
 }
 
