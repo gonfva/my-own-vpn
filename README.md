@@ -154,3 +154,11 @@ approves the prompt.
 - **System Tray**: github.com/getlantern/systray (or similar)
 - **VPN Protocol**: WireGuard
 - **Cloud Providers**: AWS, Hetzner
+
+## Disclaimer
+
+This software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and noninfringement. You are solely responsible for any cloud infrastructure provisioned, associated provider costs, and network or security configurations resulting from your use of this software. See the [LICENSE](LICENSE) file for the full terms.
+
+## License
+
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
