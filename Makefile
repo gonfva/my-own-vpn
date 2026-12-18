@@ -32,7 +32,7 @@ ANDROID_API?=26
 
 build-android-aar:
 	mkdir -p android/app/libs
-	GOTOOLCHAIN=local gomobile bind -target=android/arm64,android/amd64 -androidapi $(ANDROID_API) -o android/app/libs/myownvpn.aar ./mobile
+	PATH="$(shell go env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local gomobile bind -target=android/arm64,android/amd64 -androidapi $(ANDROID_API) -o android/app/libs/myownvpn.aar ./mobile
 
 build-android-debug: build-android-aar
 	cd android && $(GRADLE) assembleDebug
