@@ -51,6 +51,16 @@ func Load() (*Config, error) {
 	return loadFromPath(path)
 }
 
+// LoadFromDir loads configuration from config.json inside the given directory,
+// returning default config if the file doesn't exist. Used by mobile platforms
+// where os.UserConfigDir() is not available.
+func LoadFromDir(dir string) (*Config, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, errors.New("config directory cannot be empty")
+	}
+	return loadFromPath(filepath.Join(dir, "config.json"))
+}
+
 // Save persists the configuration to disk with restrictive permissions
 func Save(c *Config) error {
 	path, err := ConfigPath()
@@ -58,6 +68,15 @@ func Save(c *Config) error {
 		return err
 	}
 	return saveToPath(c, path)
+}
+
+// SaveToDir persists the configuration to config.json inside the given directory.
+// Used by mobile platforms where os.UserConfigDir() is not available.
+func SaveToDir(c *Config, dir string) error {
+	if strings.TrimSpace(dir) == "" {
+		return errors.New("config directory cannot be empty")
+	}
+	return saveToPath(c, filepath.Join(dir, "config.json"))
 }
 
 // loadFromPath loads configuration from a specific path (used by Load and tests)

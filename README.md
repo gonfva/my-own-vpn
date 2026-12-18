@@ -141,7 +141,10 @@ Notes:
 | Windows (amd64) | Tested | Not tested |
 | macOS (Intel / amd64) | Tested | Not tested |
 | macOS (Apple Silicon / arm64) | Not tested | Not tested |
+| Android (APK, API 26+) | Implemented (untested) | Implemented (untested) |
 | Linux | Not implemented | Not implemented |
+
+For building and sideloading the Android app locally, see [docs/ANDROID_SETUP.md](docs/ANDROID_SETUP.md).
 
 On Windows the app needs administrator rights, because only an elevated process
 can install the WireGuard tunnel service. It asks for them through a UAC prompt

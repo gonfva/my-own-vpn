@@ -1,4 +1,4 @@
-.PHONY: all build build-windows build-windows-debug test test-windows windows-dev lint fmt clean tools check security tools-security
+.PHONY: all build build-windows build-windows-debug build-android-aar build-android-debug build-android-release test-android test test-windows windows-dev lint fmt clean tools check security tools-security
 
 # Binary name
 BINARY_NAME=my-own-vpn
@@ -25,6 +25,23 @@ build-windows:
 # Windows build with console window kept open for viewing debug logs
 build-windows-debug:
 	$(WINDOWS_ENV) go build -ldflags="$(LDFLAGS)" -o $(BINARY_NAME).exe ./cmd/my-own-vpn
+
+# Android targets (requires JDK 17, Android SDK/NDK, gomobile, and Gradle; see docs/ANDROID_SETUP.md)
+GRADLE?=gradle
+ANDROID_API?=26
+
+build-android-aar:
+	mkdir -p android/app/libs
+	gomobile bind -target=android/arm64,android/amd64 -androidapi $(ANDROID_API) -o android/app/libs/myownvpn.aar ./mobile
+
+build-android-debug: build-android-aar
+	cd android && $(GRADLE) assembleDebug
+
+build-android-release: build-android-aar
+	cd android && ANDROID_VERSION_NAME=$(VERSION) $(GRADLE) assembleRelease
+
+test-android: build-android-aar
+	cd android && $(GRADLE) testDebugUnitTest
 
 test:
 	go test -v -race ./...
