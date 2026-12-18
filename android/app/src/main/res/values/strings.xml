@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">My Own VPN</string>
+    <string name="notification_channel_name">VPN Connection</string>
+    <string name="notification_channel_desc">Shows active on-demand cloud VPN status and cost</string>
+    <string name="action_disconnect">Disconnect</string>
+</resources>
