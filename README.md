@@ -1,6 +1,6 @@
 # My Own VPN
 
-A Go application that provides on-demand VPN infrastructure. The app runs in the system tray (Windows and macOS) and dynamically provisions cloud VMs with WireGuard when you need a VPN connection.
+A Go application that provides on-demand VPN infrastructure. The app runs in the system tray on Windows and macOS, and as a native Android app (APK), dynamically provisioning cloud VMs with WireGuard when you need a VPN connection.
 
 ## Core Concept
 
@@ -140,8 +140,8 @@ Notes:
 | --- | --- | --- |
 | Windows (amd64) | Tested | Not tested |
 | macOS (Intel / amd64) | Tested | Not tested |
-| macOS (Apple Silicon / arm64) | Not tested | Not tested |
-| Android (APK, API 26+) | Implemented (untested) | Implemented (untested) |
+| macOS (Apple Silicon / arm64) | Tested | Not tested |
+| Android (APK, API 26+) | Tested | Not tested |
 | Linux | Not implemented | Not implemented |
 
 For building and sideloading the Android app locally, see [docs/ANDROID_SETUP.md](docs/ANDROID_SETUP.md).
