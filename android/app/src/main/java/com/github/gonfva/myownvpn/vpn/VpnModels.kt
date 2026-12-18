@@ -63,11 +63,12 @@ data class VpnUiState(
     val bytesSent: Long = 0,
     val bytesReceived: Long = 0,
     val hasOrphanedVm: Boolean = false,
+    val isCleaningUp: Boolean = false,
     val lastError: String? = null,
     val logs: List<String> = emptyList()
 ) {
     val isDisconnected: Boolean get() = state == "Disconnected"
     val isConnected: Boolean get() = state == "Connected"
     val isBusy: Boolean
-        get() = state in setOf("Provisioning", "Connecting", "Disconnecting", "Deprovisioning")
+        get() = isCleaningUp || state in setOf("Provisioning", "Connecting", "Disconnecting", "Deprovisioning")
 }

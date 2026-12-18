@@ -15,6 +15,10 @@ android {
         versionCode = (System.getenv("ANDROID_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("ANDROID_VERSION_NAME") ?: "0.1.0-dev"
 
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -49,7 +53,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -63,12 +66,8 @@ android {
 }
 
 dependencies {
-    // Shared Go core compiled via `make build-android-aar` (gomobile bind)
+    // Shared Go core + embedded wireguard-go compiled via `make build-android-aar`
     implementation(files("libs/myownvpn.aar"))
-
-    // Official WireGuard Android tunnel library (GoBackend + VpnService)
-    implementation("com.wireguard.android:tunnel:1.0.20230706")
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 
     // AndroidX Core & Lifecycle
     implementation("androidx.core:core-ktx:1.15.0")

@@ -65,6 +65,13 @@ func NewEngine(dataDir string, tunnel TunnelBackend, creds CredentialStore, list
 		return nil, errors.New("dataDir is required")
 	}
 
+	// On Android, os.UserConfigDir() fails unless XDG_CONFIG_HOME or HOME is set.
+	// Point XDG_CONFIG_HOME to the app's private dataDir so cloud providers can
+	// persist and reload their ProvisionState files for orphan recovery.
+	if os.Getenv("XDG_CONFIG_HOME") == "" {
+		_ = os.Setenv("XDG_CONFIG_HOME", dataDir)
+	}
+
 	cfg, err := config.LoadFromDir(dataDir)
 	if err != nil {
 		cfg = config.DefaultConfig()
@@ -331,7 +338,15 @@ func (e *Engine) CleanupOrphanedSession() error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize %s provider for cleanup: %w", sess.Provider, err)
 	}
-	if err := prov.Deprovision(ctx); err != nil {
+
+	type orphanCleaner interface {
+		CleanupOrphaned(ctx context.Context) error
+	}
+	if cleaner, ok := prov.(orphanCleaner); ok {
+		if err := cleaner.CleanupOrphaned(ctx); err != nil {
+			return fmt.Errorf("failed to clean up orphaned resources: %w", err)
+		}
+	} else if err := prov.Deprovision(ctx); err != nil {
 		return fmt.Errorf("failed to deprovision orphaned resources: %w", err)
 	}
 	return clearActiveSession(e.dataDir)

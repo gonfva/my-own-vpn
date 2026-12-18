@@ -4,19 +4,16 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.VpnService
 import android.os.Build
-import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.github.gonfva.myownvpn.MainActivity
 import com.github.gonfva.myownvpn.R
 import com.github.gonfva.myownvpn.storage.AndroidCredentialStore
-import com.wireguard.android.backend.GoBackend
-import com.wireguard.android.backend.Tunnel
-import com.wireguard.config.Config
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,57 +32,97 @@ import mobile.Mobile
 import mobile.TunnelBackend
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.StringReader
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Foreground service owning the shared Go [Engine] and WireGuard [GoBackend].
+ * Android [VpnService] + Foreground Service owning the shared Go [Engine] and
+ * the OS TUN interface.
  *
- * Keeps provisioning, active tunnel traffic, and cloud deprovisioning alive even
- * if the user switches apps or swipes the UI away from Recents.
+ * The WireGuard protocol runs in the embedded Go `wireguard-go` device inside
+ * the same Go runtime (`libgojni.so`), avoiding loading a second Go runtime
+ * (`libwg-go.so`) into the process.
  */
-class MyOwnVpnService : Service() {
+class MyOwnVpnService : VpnService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var statsPollingJob: Job? = null
+    private val operationInFlight = AtomicBoolean(false)
+    private val cleanupInFlight = AtomicBoolean(false)
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
+        activeService = this
         ensureInitialized(applicationContext)
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeService = this
         ensureInitialized(applicationContext)
 
         when (intent?.action) {
             ACTION_CONNECT -> {
                 promoteToForeground("Provisioning cloud VPN...")
-                startStatsPolling()
+                acquireWakeLock()
+                operationInFlight.set(true)
+                _uiState.update {
+                    it.copy(
+                        state = "Provisioning",
+                        statusMessage = "Starting cloud provisioning...",
+                        lastError = null
+                    )
+                }
                 serviceScope.launch {
                     try {
                         engine?.connect()
+                        startStatsPolling()
                     } catch (e: Exception) {
                         _uiState.update { it.copy(lastError = e.message ?: "Connect failed") }
+                        refreshStats()
+                        releaseWakeLock()
                         stopForegroundSafely()
+                    } finally {
+                        operationInFlight.set(false)
                     }
                 }
             }
 
             ACTION_DISCONNECT -> {
                 promoteToForeground("Disconnecting and tearing down VM...")
+                acquireWakeLock()
+                operationInFlight.set(true)
                 serviceScope.launch {
                     try {
                         engine?.disconnect()
+                        startStatsPolling()
                     } catch (e: Exception) {
                         _uiState.update { it.copy(lastError = e.message ?: "Disconnect failed") }
+                        refreshStats()
+                        if (engine?.state == "Disconnected") {
+                            releaseWakeLock()
+                            stopForegroundSafely()
+                        }
+                    } finally {
+                        operationInFlight.set(false)
                     }
                 }
             }
 
             ACTION_CLEANUP_ORPHAN -> {
+                if (!cleanupInFlight.compareAndSet(false, true)) {
+                    return START_NOT_STICKY
+                }
                 promoteToForeground("Cleaning up orphaned cloud VM...")
+                acquireWakeLock()
+                operationInFlight.set(true)
+                _uiState.update {
+                    it.copy(
+                        isCleaningUp = true,
+                        statusMessage = "Cleaning up orphaned cloud VM...",
+                        lastError = null
+                    )
+                }
                 serviceScope.launch {
                     try {
                         engine?.cleanupOrphanedSession()
@@ -93,7 +130,16 @@ class MyOwnVpnService : Service() {
                     } catch (e: Exception) {
                         _uiState.update { it.copy(lastError = e.message ?: "Cleanup failed") }
                     } finally {
+                        cleanupInFlight.set(false)
+                        operationInFlight.set(false)
+                        _uiState.update {
+                            it.copy(
+                                isCleaningUp = false,
+                                statusMessage = if (it.isDisconnected) "Ready to connect" else it.statusMessage
+                            )
+                        }
                         if (engine?.state == "Disconnected") {
+                            releaseWakeLock()
                             stopForegroundSafely()
                         }
                     }
@@ -104,12 +150,76 @@ class MyOwnVpnService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onRevoke() {
+        // Android revoked VPN permission (e.g., user disconnected from system VPN settings
+        // or started another VPN). Tear down the cloud VM so it isn't orphaned.
+        val eng = engine
+        if (eng != null && eng.state != "Disconnected") {
+            revokeScope.launch {
+                try {
+                    eng.shutdown(60)
+                    refreshStats()
+                } catch (_: Exception) {
+                    // Best-effort cleanup on revocation; orphan banner handles retry
+                }
+            }
+        }
+        releaseWakeLock()
+        super.onRevoke()
+    }
 
     override fun onDestroy() {
+        if (activeService === this) {
+            activeService = null
+        }
+        releaseWakeLock()
         statsPollingJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    internal fun establishTunFd(
+        addressCIDR: String,
+        dnsCSV: String,
+        allowedIPsCSV: String,
+        mtu: Int
+    ): Int {
+        val builder = Builder()
+            .setSession(getString(R.string.app_name))
+            .setMtu(if (mtu > 0) mtu else 1280)
+
+        // Exclude our own app so WireGuard's outer UDP traffic and AWS/Hetzner
+        // management API calls bypass the TUN and never loop back into the VPN.
+        builder.addDisallowedApplication(packageName)
+
+        parseCidr(addressCIDR)?.let { (addr, prefix) ->
+            builder.addAddress(addr, prefix)
+        } ?: throw IllegalArgumentException("Invalid tunnel address CIDR: $addressCIDR")
+
+        dnsCSV.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .forEach { builder.addDnsServer(it) }
+
+        allowedIPsCSV.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .forEach { cidr ->
+                parseCidr(cidr)?.let { (net, prefix) ->
+                    builder.addRoute(net, prefix)
+                }
+            }
+
+        val pfd = builder.establish()
+            ?: throw IllegalStateException("Failed to establish Android VPN interface (VPN permission not granted)")
+        return pfd.detachFd()
+    }
+
+    private fun parseCidr(cidr: String): Pair<String, Int>? {
+        val parts = cidr.trim().split("/")
+        if (parts.size != 2) return null
+        val prefix = parts[1].toIntOrNull() ?: return null
+        return parts[0].trim() to prefix
     }
 
     private fun startStatsPolling() {
@@ -118,13 +228,42 @@ class MyOwnVpnService : Service() {
             while (isActive) {
                 refreshStats()
                 val st = _uiState.value
-                if (st.isConnected || st.isBusy) {
-                    updateNotification(st)
-                } else {
-                    stopForegroundSafely()
-                    break
+                when {
+                    st.isBusy -> {
+                        updateNotification(st)
+                    }
+                    st.isConnected -> {
+                        // Provisioning/connecting completed; release CPU wake lock while tunnel runs.
+                        releaseWakeLock()
+                        updateNotification(st)
+                    }
+                    !operationInFlight.get() -> {
+                        releaseWakeLock()
+                        stopForegroundSafely()
+                        break
+                    }
                 }
                 delay(1000L)
+            }
+        }
+    }
+
+    @Synchronized
+    private fun acquireWakeLock() {
+        val wl = wakeLock ?: getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+            .apply { setReferenceCounted(false) }
+            .also { wakeLock = it }
+        if (!wl.isHeld) {
+            wl.acquire(WAKE_LOCK_TIMEOUT_MS)
+        }
+    }
+
+    @Synchronized
+    private fun releaseWakeLock() {
+        wakeLock?.let { wl ->
+            if (wl.isHeld) {
+                wl.release()
             }
         }
     }
@@ -211,9 +350,14 @@ class MyOwnVpnService : Service() {
         private const val CHANNEL_ID = "my_own_vpn_status"
         private const val NOTIFICATION_ID = 1001
         private const val MAX_LOG_LINES = 200
+        private const val WAKE_LOCK_TAG = "MyOwnVPN::ProvisioningWakeLock"
+        private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60 * 1000L // 10 minutes safety cap
 
         private val _uiState = MutableStateFlow(VpnUiState())
         val uiState: StateFlow<VpnUiState> = _uiState.asStateFlow()
+
+        @Volatile
+        private var activeService: MyOwnVpnService? = null
 
         @Volatile
         private var engine: Engine? = null
@@ -221,76 +365,29 @@ class MyOwnVpnService : Service() {
         @Volatile
         private var credStore: AndroidCredentialStore? = null
 
-        @Volatile
-        private var goBackend: GoBackend? = null
-
-        private val intentionalDisconnect = AtomicBoolean(false)
         private val revokeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-        private val wgTunnel = object : Tunnel {
-            override fun getName(): String = "myownvpn"
-
-            override fun onStateChange(newState: Tunnel.State) {
-                // If Android revokes VPN permission (e.g., user tapped Disconnect in Android
-                // system VPN settings), tear down the cloud VM so it isn't orphaned.
-                if (newState == Tunnel.State.DOWN && !intentionalDisconnect.get()) {
-                    val eng = engine ?: return
-                    if (eng.state == "Connected") {
-                        revokeScope.launch {
-                            try {
-                                eng.shutdown(60)
-                            } catch (_: Exception) {
-                                // Best-effort cleanup on revocation; orphan banner handles retry
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
         @Synchronized
         fun ensureInitialized(context: Context) {
             if (engine != null) return
             val appCtx = context.applicationContext
             val store = AndroidCredentialStore(appCtx)
-            val backend = GoBackend(appCtx)
             credStore = store
-            goBackend = backend
 
             val tunnelBridge = object : TunnelBackend {
-                override fun connect(wgConfigINI: String, serverIP: String) {
-                    intentionalDisconnect.set(false)
-                    val parsed = Config.parse(BufferedReader(StringReader(wgConfigINI)))
-                    backend.setState(wgTunnel, Tunnel.State.UP, parsed)
+                override fun openTunnel(
+                    addressCIDR: String,
+                    dnsCSV: String,
+                    allowedIPsCSV: String,
+                    mtu: Int
+                ): Int {
+                    val svc = activeService
+                        ?: throw IllegalStateException("MyOwnVpnService is not active")
+                    return svc.establishTunFd(addressCIDR, dnsCSV, allowedIPsCSV, mtu)
                 }
 
-                override fun disconnect() {
-                    intentionalDisconnect.set(true)
-                    try {
-                        backend.setState(wgTunnel, Tunnel.State.DOWN, null)
-                    } finally {
-                        intentionalDisconnect.set(false)
-                    }
-                }
-
-                override fun isConnected(): Boolean {
-                    return backend.getState(wgTunnel) == Tunnel.State.UP
-                }
-
-                override fun bytesSent(): Long {
-                    return try {
-                        backend.getStatistics(wgTunnel).totalTx()
-                    } catch (_: Exception) {
-                        0L
-                    }
-                }
-
-                override fun bytesReceived(): Long {
-                    return try {
-                        backend.getStatistics(wgTunnel).totalRx()
-                    } catch (_: Exception) {
-                        0L
-                    }
+                override fun closeTunnel() {
+                    // wireguard-go closes the detached TUN fd when Device.Close() runs.
                 }
             }
 

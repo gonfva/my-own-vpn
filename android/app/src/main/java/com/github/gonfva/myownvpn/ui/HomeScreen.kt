@@ -111,13 +111,27 @@ fun HomeScreen(
                             )
                             Spacer(Modifier.size(8.dp))
                             Text(
-                                text = "Previous session may have left a cloud VM running.",
+                                text = if (uiState.isCleaningUp) {
+                                    "Cleaning up orphaned cloud resources..."
+                                } else {
+                                    "Previous session may have left a cloud VM running."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                         }
-                        TextButton(onClick = onCleanupOrphanClick) {
-                            Text("Clean up")
+                        if (uiState.isCleaningUp) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp)
+                                    .size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        } else {
+                            TextButton(onClick = onCleanupOrphanClick) {
+                                Text("Clean up")
+                            }
                         }
                     }
                 }

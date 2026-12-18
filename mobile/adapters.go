@@ -17,19 +17,15 @@ import (
 )
 
 // TunnelBackend is implemented on the native mobile side (e.g., Kotlin using
-// android.net.VpnService + com.wireguard.android:tunnel) to bring the local
-// WireGuard tunnel up and down.
+// android.net.VpnService.Builder) to establish and tear down the OS TUN device.
+// The WireGuard protocol itself runs in the embedded Go wireguard-go device so
+// only a single Go runtime is loaded in the process.
 type TunnelBackend interface {
-	// Connect activates the WireGuard tunnel using the generated INI config.
-	Connect(wgConfigINI string, serverIP string) error
-	// Disconnect deactivates the active WireGuard tunnel.
-	Disconnect() error
-	// IsConnected reports whether the tunnel is currently up.
-	IsConnected() bool
-	// BytesSent returns total bytes transmitted through the tunnel.
-	BytesSent() int64
-	// BytesReceived returns total bytes received through the tunnel.
-	BytesReceived() int64
+	// OpenTunnel creates the OS VPN TUN interface and returns its detached POSIX
+	// file descriptor (ownership transfers to wireguard-go).
+	OpenTunnel(addressCIDR string, dnsCSV string, allowedIPsCSV string, mtu int32) (int32, error)
+	// CloseTunnel tears down any OS-side VPN interface state on disconnect.
+	CloseTunnel() error
 }
 
 // CredentialStore is implemented on the native mobile side (e.g., Kotlin using
@@ -52,17 +48,31 @@ type EventListener interface {
 	OnError(errMsg string)
 }
 
-// tunnelAdapter adapts a native TunnelBackend to wireguard.Client.
+type wgDeviceRunner interface {
+	Up(tunFD int, privateKeyB64, serverPublicKeyB64, endpoint string, allowedIPs []string) error
+	Down()
+	IsUp() bool
+	Stats() (txBytes, rxBytes uint64)
+}
+
+// tunnelAdapter adapts a native TunnelBackend + embedded wireguard-go device
+// to wireguard.Client.
 type tunnelAdapter struct {
 	mu       sync.RWMutex
 	backend  TunnelBackend
+	wgDev    wgDeviceRunner
 	keyPair  *wireguard.KeyPair
 	serverIP string
 }
 
 func newTunnelAdapter(backend TunnelBackend) *tunnelAdapter {
-	return &tunnelAdapter{backend: backend}
+	return &tunnelAdapter{
+		backend: backend,
+		wgDev:   newEmbeddedWGDevice(),
+	}
 }
+
+const defaultAndroidMTU = 1280
 
 func (t *tunnelAdapter) Connect(_ context.Context, serverInfo *provider.ServerInfo, clientKeyPair *wireguard.KeyPair) error {
 	if t.backend == nil {
@@ -76,17 +86,27 @@ func (t *tunnelAdapter) Connect(_ context.Context, serverInfo *provider.ServerIn
 	}
 
 	wgCfg := wireguard.DefaultConfig()
-	wgCfg.PrivateKey = clientKeyPair.PrivateKey.String()
-	wgCfg.ServerPublicKey = serverInfo.ServerPublicKey
-	wgCfg.ServerEndpoint = fmt.Sprintf("%s:%d", serverInfo.PublicIP, serverInfo.WireGuardPort)
+	endpoint := fmt.Sprintf("%s:%d", serverInfo.PublicIP, serverInfo.WireGuardPort)
 
-	iniContent, err := wgCfg.Generate()
+	tunFD, err := t.backend.OpenTunnel(
+		wgCfg.Address,
+		strings.Join(wgCfg.DNS, ","),
+		strings.Join(wgCfg.AllowedIPs, ","),
+		defaultAndroidMTU,
+	)
 	if err != nil {
-		return fmt.Errorf("failed to generate WireGuard config: %w", err)
+		return fmt.Errorf("failed to open Android VPN TUN interface: %w", err)
 	}
 
-	if err := t.backend.Connect(iniContent, serverInfo.PublicIP); err != nil {
-		return fmt.Errorf("native tunnel connect failed: %w", err)
+	if err := t.wgDev.Up(
+		int(tunFD),
+		clientKeyPair.PrivateKey.String(),
+		serverInfo.ServerPublicKey,
+		endpoint,
+		wgCfg.AllowedIPs,
+	); err != nil {
+		_ = t.backend.CloseTunnel()
+		return fmt.Errorf("failed to start embedded WireGuard tunnel: %w", err)
 	}
 
 	t.mu.Lock()
@@ -97,10 +117,11 @@ func (t *tunnelAdapter) Connect(_ context.Context, serverInfo *provider.ServerIn
 }
 
 func (t *tunnelAdapter) Disconnect(_ context.Context) error {
-	if t.backend == nil {
-		return nil
+	t.wgDev.Down()
+	var err error
+	if t.backend != nil {
+		err = t.backend.CloseTunnel()
 	}
-	err := t.backend.Disconnect()
 	t.mu.Lock()
 	t.serverIP = ""
 	t.mu.Unlock()
@@ -110,22 +131,10 @@ func (t *tunnelAdapter) Disconnect(_ context.Context) error {
 func (t *tunnelAdapter) Status() wireguard.ConnectionStatus {
 	t.mu.RLock()
 	serverIP := t.serverIP
-	backend := t.backend
 	t.mu.RUnlock()
 
-	if backend == nil {
-		return wireguard.ConnectionStatus{}
-	}
-
-	connected := backend.IsConnected()
-	sent := backend.BytesSent()
-	if sent < 0 {
-		sent = 0
-	}
-	recv := backend.BytesReceived()
-	if recv < 0 {
-		recv = 0
-	}
+	connected := t.wgDev.IsUp()
+	sent, recv := t.wgDev.Stats()
 
 	var lastHandshake time.Time
 	if connected {
@@ -135,8 +144,8 @@ func (t *tunnelAdapter) Status() wireguard.ConnectionStatus {
 	return wireguard.ConnectionStatus{
 		Connected:     connected,
 		ServerIP:      serverIP,
-		BytesSent:     uint64(sent),
-		BytesReceived: uint64(recv),
+		BytesSent:     sent,
+		BytesReceived: recv,
 		LastHandshake: lastHandshake,
 	}
 }

@@ -64,6 +64,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        MyOwnVpnService.refreshStats()
+    }
+
     private fun requestConnectWithVpnConsent() {
         val prepareIntent = VpnService.prepare(this)
         if (prepareIntent != null) {

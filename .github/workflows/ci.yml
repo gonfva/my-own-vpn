@@ -179,7 +179,7 @@ jobs:
       - name: Build Go core AAR
         run: |
           mkdir -p android/app/libs
-          gomobile bind -target=android/arm64,android/amd64 -androidapi 26 -o android/app/libs/myownvpn.aar ./mobile
+          CGO_LDFLAGS="-Wl,-z,max-page-size=16384" gomobile bind -target=android/arm64,android/amd64 -androidapi 26 -o android/app/libs/myownvpn.aar ./mobile
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
