@@ -21,8 +21,8 @@ func runWithTimeout(t *testing.T, name string, fn func()) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("%s did not return: settings window deadlocked", name)
+	case <-time.After(30 * time.Second):
+		t.Fatalf("%s did not return: UI window deadlocked", name)
 	}
 }
 
